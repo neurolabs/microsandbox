@@ -1102,6 +1102,10 @@ struct SandboxCreateOpts {
     max_duration_secs: Option<u64>,
     /// Idle timeout in seconds (0 = unlimited).
     idle_timeout_secs: Option<u64>,
+    /// Per-sandbox metrics sampling interval in milliseconds; zero disables.
+    metrics_sample_interval_ms: Option<u64>,
+    /// Force-disable per-sandbox metrics sampling.
+    disable_metrics_sample: Option<bool>,
     /// Registry credentials for pulling private images.
     registry_auth: Option<RegistryAuthOpts>,
     /// Pull without credentials, skipping the OS keyring, the registry config
@@ -2606,6 +2610,12 @@ pub unsafe extern "C" fn msb_sandbox_create(
             {
                 builder = builder.idle_timeout(std::time::Duration::from_secs(secs));
             }
+            if let Some(ms) = opts.metrics_sample_interval_ms {
+                builder = builder.metrics_sample_interval(std::time::Duration::from_millis(ms));
+            }
+            if opts.disable_metrics_sample.unwrap_or(false) {
+                builder = builder.disable_metrics_sample();
+            }
             // `registry` overwrites insecure and ca_certs wholesale, so all
             // three overrides have to be applied in one call.
             let registry_auth =
@@ -2800,6 +2810,12 @@ pub extern "C" fn msb_supports_secret_policy_modification() -> bool {
 /// Capability marker for fixed stdin bytes in the Go bindings.
 #[unsafe(no_mangle)]
 pub extern "C" fn msb_supports_exec_stdin_bytes() -> bool {
+    true
+}
+
+/// Capability marker for metrics sampling create options in the Go bindings.
+#[unsafe(no_mangle)]
+pub extern "C" fn msb_supports_metrics_sample_options() -> bool {
     true
 }
 
@@ -8883,5 +8899,15 @@ mod tests {
     #[test]
     fn exec_opts_rejects_unknown_fields() {
         assert!(serde_json::from_str::<ExecOpts>(r#"{"unknown_option":true}"#).is_err());
+    }
+
+    #[test]
+    fn sandbox_create_opts_parses_metrics_sampling() {
+        let opts: SandboxCreateOpts = serde_json::from_str(
+            r#"{"metrics_sample_interval_ms":2000,"disable_metrics_sample":true}"#,
+        )
+        .expect("decode create opts");
+        assert_eq!(opts.metrics_sample_interval_ms, Some(2000));
+        assert_eq!(opts.disable_metrics_sample, Some(true));
     }
 }

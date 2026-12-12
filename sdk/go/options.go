@@ -59,8 +59,13 @@ type SandboxConfig struct {
 	PullPolicy         PullPolicy
 	MaxDuration        time.Duration
 	IdleTimeout        time.Duration
-	RegistryAuth       *RegistryAuth
-	registryAnonymous  bool
+	// MetricsSampleInterval overrides per-sandbox metrics sampling. A pointer
+	// distinguishes unset from an explicit zero (disable).
+	MetricsSampleInterval *time.Duration
+	// DisableMetricsSample force-disables sampling.
+	DisableMetricsSample bool
+	RegistryAuth         *RegistryAuth
+	registryAnonymous    bool
 	// RegistryInsecure pulls the image over plain HTTP instead of HTTPS.
 	RegistryInsecure bool
 	// RegistryCACerts holds PEM-encoded CA root certificates trusted when
@@ -917,6 +922,22 @@ func WithMaxDuration(d time.Duration) SandboxOption {
 // Zero means unlimited. The duration must be a non-negative whole number of seconds.
 func WithIdleTimeout(d time.Duration) SandboxOption {
 	return func(o *SandboxConfig) { o.IdleTimeout = d }
+}
+
+// WithMetricsSampleInterval overrides per-sandbox metrics sampling. Zero
+// disables sampling. Fractional milliseconds are rejected.
+func WithMetricsSampleInterval(interval time.Duration) SandboxOption {
+	return func(o *SandboxConfig) {
+		o.MetricsSampleInterval = &interval
+		o.DisableMetricsSample = false
+	}
+}
+
+// WithDisableMetricsSample force-disables metrics sampling.
+func WithDisableMetricsSample() SandboxOption {
+	return func(o *SandboxConfig) {
+		o.DisableMetricsSample = true
+	}
 }
 
 // WithRegistryAuth sets credentials for pulling private OCI images.

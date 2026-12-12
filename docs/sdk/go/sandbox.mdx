@@ -1795,6 +1795,31 @@ Stop the sandbox after this much wall-clock time without exec activity. Zero mea
   </div>
 </div>
 
+#### <span className="msb-recv"></span><span className="msb-hn">WithMetricsSampleInterval()</span>
+
+```go
+func WithMetricsSampleInterval(interval time.Duration) SandboxOption
+```
+
+Override per-sandbox metrics sampling. Zero disables sampling, matching the core `NonZero` mapping. A positive interval must be a whole number of milliseconds; fractional milliseconds and negative values return `ErrInvalidConfig`. A positive interval combined with `WithDisableMetricsSample` is also invalid.
+
+<p className="msb-label">Parameters</p>
+
+<div className="msb-params">
+  <div className="msb-param">
+    <div className="msb-param-key"><code>interval</code><span className="msb-type">time.Duration</span></div>
+    <div className="msb-param-desc">Sampling interval; zero disables sampling.</div>
+  </div>
+</div>
+
+#### <span className="msb-recv"></span><span className="msb-hn">WithDisableMetricsSample()</span>
+
+```go
+func WithDisableMetricsSample() SandboxOption
+```
+
+Force-disable per-sandbox metrics sampling. This option cannot be combined with a positive [`WithMetricsSampleInterval`](#withmetricssampleinterval). Applying the interval option later clears the disable flag; the last option wins.
+
 #### <span className="msb-recv"></span><span className="msb-hn">WithRegistryAuth()</span>
 
 ```go

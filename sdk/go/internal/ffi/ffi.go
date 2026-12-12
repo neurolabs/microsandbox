@@ -1257,6 +1257,9 @@ bool provider_has_execution_result(msb_library *library) { return library->ptr_m
 bool provider_has_exec_stdin_bytes(msb_library *library) {
     return library->handle && dlsym(library->handle, "msb_supports_exec_stdin_bytes") != NULL;
 }
+bool provider_has_metrics_sample_options(msb_library *library) {
+    return library->handle && dlsym(library->handle, "msb_supports_metrics_sample_options") != NULL;
+}
 char *provider_call_execution_result(msb_library *library, uint64_t cancel, uint64_t handle, const char *op, const char *command, const char *options, uint8_t **output, size_t *len) {
     return library->ptr_msb_execution_result(cancel, handle, op, command, options, output, len);
 }
@@ -2154,42 +2157,44 @@ type SandboxPage struct {
 // Zero-valued scalar fields are omitted; pointer fields preserve explicit zero.
 // The Rust side applies defaults when optional fields are absent.
 type CreateOptions struct {
-	ContextHandle        uint64               `json:"context_handle,omitempty"`
-	CreationProgress     uint64               `json:"creation_progress,omitempty"`
-	Image                string               `json:"image,omitempty"`
-	ImageFstype          string               `json:"image_fstype,omitempty"`
-	ImageBind            string               `json:"image_bind,omitempty"`
-	RootDisk             *RootDiskSpec        `json:"root_disk,omitempty"`
-	MemoryMiB            uint32               `json:"memory_mib,omitempty"`
-	CPUs                 uint8                `json:"cpus,omitempty"`
-	MaxMemoryMiB         uint32               `json:"max_memory_mib,omitempty"`
-	MaxCPUs              uint8                `json:"max_cpus,omitempty"`
-	CPUPlacement         string               `json:"cpu_placement,omitempty"`
-	PlacementProfile     string               `json:"placement_profile,omitempty"`
-	NestedVirt           *bool                `json:"nested_virt,omitempty"`
-	THP                  string               `json:"thp,omitempty"`
-	Workdir              string               `json:"workdir,omitempty"`
-	Shell                string               `json:"shell,omitempty"`
-	SecurityProfile      string               `json:"security_profile,omitempty"`
-	DeploymentProfile    string               `json:"deployment_profile,omitempty"`
-	Hostname             string               `json:"hostname,omitempty"`
-	User                 string               `json:"user,omitempty"`
-	Replace              bool                 `json:"replace,omitempty"`
-	ReplaceWithTimeoutMs *uint64              `json:"replace_with_timeout_ms,omitempty"`
-	Env                  map[string]string    `json:"env,omitempty"`
-	Labels               map[string]string    `json:"labels,omitempty"`
-	Detached             bool                 `json:"detached,omitempty"`
-	Ephemeral            bool                 `json:"ephemeral,omitempty"`
-	Entrypoint           *[]string            `json:"entrypoint,omitempty"`
-	Cmd                  *[]string            `json:"cmd,omitempty"`
-	Init                 *InitOptions         `json:"init,omitempty"`
-	LogLevel             string               `json:"log_level,omitempty"`
-	QuietLogs            bool                 `json:"quiet_logs,omitempty"`
-	Scripts              map[string]string    `json:"scripts,omitempty"`
-	PullPolicy           string               `json:"pull_policy,omitempty"`
-	MaxDurationSecs      uint64               `json:"max_duration_secs,omitempty"`
-	IdleTimeoutSecs      uint64               `json:"idle_timeout_secs,omitempty"`
-	RegistryAuth         *RegistryAuthOptions `json:"registry_auth,omitempty"`
+	ContextHandle           uint64               `json:"context_handle,omitempty"`
+	CreationProgress        uint64               `json:"creation_progress,omitempty"`
+	Image                   string               `json:"image,omitempty"`
+	ImageFstype             string               `json:"image_fstype,omitempty"`
+	ImageBind               string               `json:"image_bind,omitempty"`
+	RootDisk                *RootDiskSpec        `json:"root_disk,omitempty"`
+	MemoryMiB               uint32               `json:"memory_mib,omitempty"`
+	CPUs                    uint8                `json:"cpus,omitempty"`
+	MaxMemoryMiB            uint32               `json:"max_memory_mib,omitempty"`
+	MaxCPUs                 uint8                `json:"max_cpus,omitempty"`
+	CPUPlacement            string               `json:"cpu_placement,omitempty"`
+	PlacementProfile        string               `json:"placement_profile,omitempty"`
+	NestedVirt              *bool                `json:"nested_virt,omitempty"`
+	THP                     string               `json:"thp,omitempty"`
+	Workdir                 string               `json:"workdir,omitempty"`
+	Shell                   string               `json:"shell,omitempty"`
+	SecurityProfile         string               `json:"security_profile,omitempty"`
+	DeploymentProfile       string               `json:"deployment_profile,omitempty"`
+	Hostname                string               `json:"hostname,omitempty"`
+	User                    string               `json:"user,omitempty"`
+	Replace                 bool                 `json:"replace,omitempty"`
+	ReplaceWithTimeoutMs    *uint64              `json:"replace_with_timeout_ms,omitempty"`
+	Env                     map[string]string    `json:"env,omitempty"`
+	Labels                  map[string]string    `json:"labels,omitempty"`
+	Detached                bool                 `json:"detached,omitempty"`
+	Ephemeral               bool                 `json:"ephemeral,omitempty"`
+	Entrypoint              *[]string            `json:"entrypoint,omitempty"`
+	Cmd                     *[]string            `json:"cmd,omitempty"`
+	Init                    *InitOptions         `json:"init,omitempty"`
+	LogLevel                string               `json:"log_level,omitempty"`
+	QuietLogs               bool                 `json:"quiet_logs,omitempty"`
+	Scripts                 map[string]string    `json:"scripts,omitempty"`
+	PullPolicy              string               `json:"pull_policy,omitempty"`
+	MaxDurationSecs         uint64               `json:"max_duration_secs,omitempty"`
+	IdleTimeoutSecs         uint64               `json:"idle_timeout_secs,omitempty"`
+	MetricsSampleIntervalMs *uint64              `json:"metrics_sample_interval_ms,omitempty"`
+	DisableMetricsSample    bool                 `json:"disable_metrics_sample,omitempty"`
+	RegistryAuth            *RegistryAuthOptions `json:"registry_auth,omitempty"`
 	// RegistryAnonymous pulls without credentials. Mutually exclusive with
 	// RegistryAuth; libraries that predate it reject the request.
 	RegistryAnonymous bool `json:"registry_anonymous,omitempty"`
@@ -5619,9 +5624,24 @@ func (library *Library) CloseCreationProgress(id uint64) error {
 	return err
 }
 
+func (library *Library) requireMetricsSampleOptions() error {
+	if !bool(C.provider_has_metrics_sample_options(library.table)) {
+		return &Error{
+			Kind:    KindUnsupportedOperation,
+			Message: "metrics sampling options require an updated microsandbox native library",
+		}
+	}
+	return nil
+}
+
 func (library *Library) createSandbox(ctx context.Context, name string, opts CreateOptions, connectOrCreate bool) (*Sandbox, error) {
 	if err := library.ensureLoaded(); err != nil {
 		return nil, err
+	}
+	if opts.MetricsSampleIntervalMs != nil || opts.DisableMetricsSample {
+		if err := library.requireMetricsSampleOptions(); err != nil {
+			return nil, err
+		}
 	}
 
 	optsJSON, err := json.Marshal(opts)

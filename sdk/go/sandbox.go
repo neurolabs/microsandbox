@@ -148,6 +148,9 @@ func prepareSandboxCreateConfig(config *SandboxConfig) error {
 	if err := validateLifecycleLimits(&config.MaxDuration, &config.IdleTimeout); err != nil {
 		return err
 	}
+	if err := validateMetricsSampleOptions(*config); err != nil {
+		return err
+	}
 	if err := resolveRegistryCACertPaths(config); err != nil {
 		return err
 	}
@@ -155,6 +158,28 @@ func prepareSandboxCreateConfig(config *SandboxConfig) error {
 		return err
 	}
 	return validateHTTPConfig(config.Network)
+}
+
+// validateMetricsSampleOptions enforces the whole-millisecond create contract.
+// Zero disables sampling; a positive interval conflicts with the disable flag.
+func validateMetricsSampleOptions(config SandboxConfig) error {
+	if config.MetricsSampleInterval == nil {
+		return nil
+	}
+	interval := *config.MetricsSampleInterval
+	if interval < 0 || interval%time.Millisecond != 0 {
+		return &Error{
+			Kind:    ErrInvalidConfig,
+			Message: "metrics sample interval must be a non-negative whole number of milliseconds",
+		}
+	}
+	if interval > 0 && config.DisableMetricsSample {
+		return &Error{
+			Kind:    ErrInvalidConfig,
+			Message: "metrics sample interval and disable metrics sample are mutually exclusive",
+		}
+	}
+	return nil
 }
 
 // resolveRegistryCACertPaths reads every PEM file named by
@@ -231,6 +256,11 @@ func buildFFICreateOptions(o SandboxConfig) ffi.CreateOptions {
 		}
 		ffiOpts.ReplaceWithTimeoutMs = &ms
 	}
+	if o.MetricsSampleInterval != nil {
+		ms := uint64(*o.MetricsSampleInterval / time.Millisecond)
+		ffiOpts.MetricsSampleIntervalMs = &ms
+	}
+	ffiOpts.DisableMetricsSample = o.DisableMetricsSample
 	if o.Init != nil {
 		init := &ffi.InitOptions{Cmd: o.Init.Cmd, Args: append([]string(nil), o.Init.Args...)}
 		if len(o.Init.Env) > 0 {

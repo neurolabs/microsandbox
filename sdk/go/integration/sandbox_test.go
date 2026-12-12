@@ -1227,3 +1227,55 @@ func TestListSandboxesWithLabels(t *testing.T) {
 		t.Errorf("owner+tier filter matched too broadly: %v", byOwnerWeb)
 	}
 }
+
+// TestMetricsSamplingOptionsPersist verifies both sampling controls survive a
+// create round-trip into the persisted configuration inspection.
+func TestMetricsSamplingOptionsPersist(t *testing.T) {
+	ctx := integrationCtx(t)
+
+	t.Run("interval", func(t *testing.T) {
+		name := "go-sdk-metrics-interval-" + t.Name()
+		sb, err := createSandbox(t, ctx, name,
+			microsandbox.WithImage(goIntegrationImage),
+			microsandbox.WithMetricsSampleInterval(2*time.Second),
+			microsandbox.WithPullPolicy(microsandbox.PullPolicyIfMissing),
+		)
+		if err != nil {
+			t.Fatalf("CreateSandbox: %v", err)
+		}
+		t.Cleanup(func() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_ = sb.Stop(stopCtx)
+			_ = sb.Close()
+		})
+
+		cfg := liveConfigJSON(t, ctx, sb)
+		if !strings.Contains(cfg, `"metrics_sample_interval_ms":2000`) {
+			t.Errorf("expected metrics_sample_interval_ms:2000, got: %s", cfg)
+		}
+	})
+
+	t.Run("disable", func(t *testing.T) {
+		name := "go-sdk-metrics-disable-" + t.Name()
+		sb, err := createSandbox(t, ctx, name,
+			microsandbox.WithImage(goIntegrationImage),
+			microsandbox.WithDisableMetricsSample(),
+			microsandbox.WithPullPolicy(microsandbox.PullPolicyIfMissing),
+		)
+		if err != nil {
+			t.Fatalf("CreateSandbox: %v", err)
+		}
+		t.Cleanup(func() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_ = sb.Stop(stopCtx)
+			_ = sb.Close()
+		})
+
+		cfg := liveConfigJSON(t, ctx, sb)
+		if !strings.Contains(cfg, `"disable_metrics_sample":true`) {
+			t.Errorf("expected disable_metrics_sample:true, got: %s", cfg)
+		}
+	})
+}

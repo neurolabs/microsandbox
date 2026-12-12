@@ -81,6 +81,11 @@ bool msb_supports_secret_policy_modification(void);
  */
 bool msb_supports_exec_stdin_bytes(void);
 
+/**
+ * Capability marker for metrics sampling create options in the Go bindings.
+ */
+bool msb_supports_metrics_sample_options(void);
+
 char *msb_sandbox_lookup(uint64_t cancel_id,
                          const char *name,
                          unsigned char *buf,

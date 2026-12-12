@@ -1296,3 +1296,50 @@ func TestInvalidConfigRejectedBeforeCreate(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildFFICreateOptionsMapsMetricsSampling(t *testing.T) {
+	interval := 2500 * time.Millisecond
+	got := buildFFICreateOptions(SandboxConfig{MetricsSampleInterval: &interval})
+	if got.MetricsSampleIntervalMs == nil || *got.MetricsSampleIntervalMs != 2500 {
+		t.Fatalf("interval = %v", got.MetricsSampleIntervalMs)
+	}
+	disabled := buildFFICreateOptions(SandboxConfig{DisableMetricsSample: true})
+	if !disabled.DisableMetricsSample {
+		t.Fatal("disable not mapped")
+	}
+}
+
+func TestMetricsSamplingRejectsFractionalMilliseconds(t *testing.T) {
+	interval := 1500 * time.Microsecond
+	err := validateMetricsSampleOptions(SandboxConfig{MetricsSampleInterval: &interval})
+	if !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestMetricsSamplingRejectsIntervalAndDisable(t *testing.T) {
+	interval := 2 * time.Second
+	err := validateMetricsSampleOptions(SandboxConfig{
+		MetricsSampleInterval: &interval,
+		DisableMetricsSample:  true,
+	})
+	if !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestMetricsSamplingRejectsNegativeInterval(t *testing.T) {
+	interval := -time.Second
+	err := validateMetricsSampleOptions(SandboxConfig{MetricsSampleInterval: &interval})
+	if !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestMetricsSamplingZeroDisablesAndMaps(t *testing.T) {
+	interval := time.Duration(0)
+	got := buildFFICreateOptions(SandboxConfig{MetricsSampleInterval: &interval})
+	if got.MetricsSampleIntervalMs == nil || *got.MetricsSampleIntervalMs != 0 {
+		t.Fatalf("interval = %v", got.MetricsSampleIntervalMs)
+	}
+}
