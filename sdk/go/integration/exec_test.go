@@ -570,3 +570,31 @@ func TestExecStreamStdinBytes(t *testing.T) {
 		t.Fatalf("stdout = %q, want %q", got, "hello")
 	}
 }
+
+// TestAttachRlimits verifies that an attached session applies typed resource
+// limits to the guest process.
+func TestAttachRlimits(t *testing.T) {
+	sb := sharedTestSandbox(t)
+	ctx := integrationCtx(t)
+
+	code, err := sb.AttachWith(ctx, "sh", []string{"-c", "ulimit -n > /tmp/msb-rlimit"},
+		microsandbox.WithAttachRlimits(microsandbox.Rlimit{
+			Resource: microsandbox.RlimitNofile,
+			Soft:     128,
+			Hard:     128,
+		}))
+	if err != nil {
+		t.Fatalf("AttachWith: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+
+	got, err := sb.FS().ReadString(ctx, "/tmp/msb-rlimit")
+	if err != nil {
+		t.Fatalf("ReadString: %v", err)
+	}
+	if strings.TrimSpace(got) != "128" {
+		t.Fatalf("ulimit -n = %q, want 128", strings.TrimSpace(got))
+	}
+}

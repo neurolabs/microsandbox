@@ -1231,3 +1231,17 @@ func TestWithExecStdinBytesNilMeansExplicitEmpty(t *testing.T) {
 		t.Fatalf("StdinBytes = %#v", config.StdinBytes)
 	}
 }
+
+func TestWithAttachRlimitsCopiesAndValidates(t *testing.T) {
+	limits := []Rlimit{{Resource: RlimitNofile, Soft: 64, Hard: 128}}
+	config := AttachConfig{}
+	WithAttachRlimits(limits...)(&config)
+	limits[0].Soft = 1
+	if config.Rlimits[0].Soft != 64 {
+		t.Fatal("limits were not copied")
+	}
+	bad := AttachConfig{Rlimits: []Rlimit{{Resource: RlimitNofile, Soft: 2, Hard: 1}}}
+	if err := validateAttachConfig(bad); !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+}

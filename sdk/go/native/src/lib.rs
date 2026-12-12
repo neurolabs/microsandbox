@@ -2820,6 +2820,12 @@ pub extern "C" fn msb_supports_metrics_sample_options() -> bool {
     true
 }
 
+/// Capability marker for attach resource limits in the Go bindings.
+#[unsafe(no_mangle)]
+pub extern "C" fn msb_supports_attach_rlimits() -> bool {
+    true
+}
+
 fn parse_sandbox_modify_opts(raw: &str) -> Result<SandboxModifyOpts, FfiError> {
     serde_json::from_str(raw)
         .map_err(|e| FfiError::invalid_argument(format!("invalid modify opts JSON: {e}")))
@@ -7911,6 +7917,7 @@ pub unsafe extern "C" fn msb_agent_free_bytes(ptr: *mut c_uchar, len: usize) {
 // ---------------------------------------------------------------------------
 
 #[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 struct AttachOpts {
     #[serde(default)]
     args: Vec<String>,
@@ -7919,6 +7926,8 @@ struct AttachOpts {
     #[serde(default)]
     env: HashMap<String, String>,
     detach_keys: Option<String>,
+    #[serde(default)]
+    rlimits: Vec<crate::rlimit::GoRlimit>,
 }
 
 /// Attach to a sandbox with an interactive PTY session.
@@ -7943,10 +7952,18 @@ pub unsafe extern "C" fn msb_sandbox_attach(
             serde_json::from_str(&s)
                 .map_err(|e| FfiError::invalid_argument(format!("attach opts: {e}")))?
         };
+        let rlimits = opts
+            .rlimits
+            .into_iter()
+            .map(crate::rlimit::to_core)
+            .collect::<Result<Vec<_>, _>>()?;
         let exit_code = rt().block_on(async {
             tokio::select! {
                 r = sb.attach_with(&cmd_str, |mut b| {
                     b = b.args(opts.args);
+                    for limit in rlimits {
+                        b = b.rlimit_range(limit.resource, limit.soft, limit.hard);
+                    }
                     if let Some(cwd) = opts.cwd {
                         b = b.cwd(cwd);
                     }
@@ -7993,10 +8010,18 @@ pub unsafe extern "C" fn msb_sandbox_attach_default(
             serde_json::from_str(&value)
                 .map_err(|e| FfiError::invalid_argument(format!("attach opts: {e}")))?
         };
+        let rlimits = opts
+            .rlimits
+            .into_iter()
+            .map(crate::rlimit::to_core)
+            .collect::<Result<Vec<_>, _>>()?;
         let exit_code = rt().block_on(async {
             tokio::select! {
                 result = sb.attach_default_with(|mut builder| {
                     builder = builder.args(opts.args);
+                    for limit in rlimits {
+                        builder = builder.rlimit_range(limit.resource, limit.soft, limit.hard);
+                    }
                     if let Some(cwd) = opts.cwd {
                         builder = builder.cwd(cwd);
                     }
@@ -8910,5 +8935,20 @@ mod tests {
         .expect("decode create opts");
         assert_eq!(opts.metrics_sample_interval_ms, Some(2000));
         assert_eq!(opts.disable_metrics_sample, Some(true));
+    }
+
+    #[test]
+    fn attach_opts_decodes_lowercase_rlimits() {
+        let opts: AttachOpts =
+            serde_json::from_str(r#"{"rlimits":[{"resource":"nofile","soft":64,"hard":128}]}"#)
+                .expect("decode attach opts");
+        assert_eq!(opts.rlimits.len(), 1);
+        assert_eq!(opts.rlimits[0].resource, "nofile");
+        assert_eq!(opts.rlimits[0].soft, 64);
+    }
+
+    #[test]
+    fn attach_opts_rejects_unknown_fields() {
+        assert!(serde_json::from_str::<AttachOpts>(r#"{"unknown_option":true}"#).is_err());
     }
 }

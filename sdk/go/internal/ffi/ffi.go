@@ -1260,6 +1260,9 @@ bool provider_has_exec_stdin_bytes(msb_library *library) {
 bool provider_has_metrics_sample_options(msb_library *library) {
     return library->handle && dlsym(library->handle, "msb_supports_metrics_sample_options") != NULL;
 }
+bool provider_has_attach_rlimits(msb_library *library) {
+    return library->handle && dlsym(library->handle, "msb_supports_attach_rlimits") != NULL;
+}
 char *provider_call_execution_result(msb_library *library, uint64_t cancel, uint64_t handle, const char *op, const char *command, const char *options, uint8_t **output, size_t *len) {
     return library->ptr_msb_execution_result(cancel, handle, op, command, options, output, len);
 }
@@ -4355,12 +4358,30 @@ func (h *ExecStreamHandle) Kill(ctx context.Context) error {
 // Attach
 
 // AttachOptions configures a single Attach call.
+// Rlimit is one resource limit in the internal attach wire shape.
+type Rlimit struct {
+	Resource string `json:"resource"`
+	Soft     uint64 `json:"soft"`
+	Hard     uint64 `json:"hard"`
+}
+
 type AttachOptions struct {
 	Args       []string          `json:"args,omitempty"`
 	Cwd        string            `json:"cwd,omitempty"`
 	User       string            `json:"user,omitempty"`
 	Env        map[string]string `json:"env,omitempty"`
 	DetachKeys string            `json:"detach_keys,omitempty"`
+	Rlimits    []Rlimit          `json:"rlimits,omitempty"`
+}
+
+func (library *Library) requireAttachRlimits() error {
+	if !bool(C.provider_has_attach_rlimits(library.table)) {
+		return &Error{
+			Kind:    KindUnsupportedOperation,
+			Message: "attach resource limits require an updated microsandbox native library",
+		}
+	}
+	return nil
 }
 
 // Attach starts an interactive PTY session running cmd with the given options.
@@ -4368,6 +4389,11 @@ type AttachOptions struct {
 func (s *Sandbox) Attach(ctx context.Context, cmd string, opts AttachOptions) (int, error) {
 	if err := s.lib().ensureLoaded(); err != nil {
 		return -1, err
+	}
+	if len(opts.Rlimits) > 0 {
+		if err := s.lib().requireAttachRlimits(); err != nil {
+			return -1, err
+		}
 	}
 	optsBytes, err := json.Marshal(opts)
 	if err != nil {
@@ -4396,6 +4422,11 @@ func (s *Sandbox) Attach(ctx context.Context, cmd string, opts AttachOptions) (i
 func (s *Sandbox) AttachDefault(ctx context.Context, opts AttachOptions) (int, error) {
 	if err := s.lib().ensureLoaded(); err != nil {
 		return -1, err
+	}
+	if len(opts.Rlimits) > 0 {
+		if err := s.lib().requireAttachRlimits(); err != nil {
+			return -1, err
+		}
 	}
 	optsBytes, err := json.Marshal(opts)
 	if err != nil {

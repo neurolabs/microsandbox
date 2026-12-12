@@ -2228,6 +2228,23 @@ Set the key sequence that detaches from the session without stopping it. Uses Do
   </div>
 </div>
 
+#### <span className="msb-hn">WithAttachRlimits()</span>
+
+```go
+func WithAttachRlimits(limits ...Rlimit) AttachOption
+```
+
+Set resource limits for the attached session. The slice is copied. Every limit must name a known [`RlimitResource`](/sdk/go/execution#rlimitresource), and `Soft` must not exceed `Hard`; otherwise the call returns `ErrInvalidConfig` before dispatch. `Attach` and `AttachShell` keep their existing signatures; use `AttachWith` or `AttachDefault` to supply limits.
+
+<p className="msb-label">Parameters</p>
+
+<div className="msb-params">
+  <div className="msb-param">
+    <div className="msb-param-key"><code>limits</code><span className="msb-type">...Rlimit</span></div>
+    <div className="msb-param-desc">Resource limits applied to the session.</div>
+  </div>
+</div>
+
 ## Patch
 
 <p className="msb-backref">Produces <a href="#patchconfig">PatchConfig</a> for <a href="#withpatches">WithPatches()</a></p>
@@ -2956,6 +2973,7 @@ Configures a single [`AttachWith`](#sb-attachwith) call. Most callers set fields
 | `User` | `string` | Guest user (UID or name, optionally `user:group`); defaults to the sandbox user |
 | `Env` | `map[string]string` | Environment variables merged on top of the sandbox env |
 | `DetachKeys` | `string` | Detach key sequence; defaults to `ctrl-]` |
+| `Rlimits` | `[]Rlimit` | Resource limits for the session |
 
 ### AttachOption
 

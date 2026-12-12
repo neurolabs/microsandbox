@@ -1783,6 +1783,7 @@ type AttachConfig struct {
 	User       string
 	Env        map[string]string
 	DetachKeys string
+	Rlimits    []Rlimit
 }
 
 // AttachOption is a functional option for AttachWith.
@@ -1815,6 +1816,18 @@ func WithAttachEnv(env map[string]string) AttachOption {
 // "ctrl-]" (the default), "ctrl-p,ctrl-q", or a single character like "q".
 func WithAttachDetachKeys(keys string) AttachOption {
 	return func(o *AttachConfig) { o.DetachKeys = keys }
+}
+
+// WithAttachRlimits sets resource limits for this attached session. The slice
+// is copied.
+func WithAttachRlimits(limits ...Rlimit) AttachOption {
+	copy := append([]Rlimit(nil), limits...)
+	return func(o *AttachConfig) { o.Rlimits = copy }
+}
+
+// validateAttachConfig rejects unknown resources and inverted ranges.
+func validateAttachConfig(config AttachConfig) error {
+	return validateRlimits(config.Rlimits)
 }
 
 // ---------------------------------------------------------------------------

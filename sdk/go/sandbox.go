@@ -1140,6 +1140,22 @@ func (s *Sandbox) OwnsLifecycleOrFalse() bool {
 	return err == nil && owns
 }
 
+// ffiRlimits converts the public typed limits into the internal wire shape.
+func ffiRlimits(limits []Rlimit) []ffi.Rlimit {
+	if len(limits) == 0 {
+		return nil
+	}
+	out := make([]ffi.Rlimit, 0, len(limits))
+	for _, limit := range limits {
+		out = append(out, ffi.Rlimit{
+			Resource: string(limit.Resource),
+			Soft:     limit.Soft,
+			Hard:     limit.Hard,
+		})
+	}
+	return out
+}
+
 // Attach starts an interactive PTY session running cmd with optional args.
 // It blocks until the process exits and returns the exit code.
 // The caller's terminal must be a real TTY; this is primarily useful for
@@ -1155,11 +1171,15 @@ func (s *Sandbox) AttachDefault(ctx context.Context, opts ...AttachOption) (int,
 	for _, opt := range opts {
 		opt(&o)
 	}
+	if err := validateAttachConfig(o); err != nil {
+		return -1, err
+	}
 	code, err := s.inner.AttachDefault(ctx, ffi.AttachOptions{
 		Cwd:        o.Cwd,
 		User:       o.User,
 		Env:        o.Env,
 		DetachKeys: o.DetachKeys,
+		Rlimits:    ffiRlimits(o.Rlimits),
 	})
 	return code, wrapFFI(err)
 }
@@ -1171,6 +1191,9 @@ func (s *Sandbox) AttachWith(ctx context.Context, cmd string, args []string, opt
 	for _, opt := range opts {
 		opt(&o)
 	}
+	if err := validateAttachConfig(o); err != nil {
+		return -1, err
+	}
 
 	code, err := s.inner.Attach(ctx, cmd, ffi.AttachOptions{
 		Args:       args,
@@ -1178,6 +1201,7 @@ func (s *Sandbox) AttachWith(ctx context.Context, cmd string, args []string, opt
 		User:       o.User,
 		Env:        o.Env,
 		DetachKeys: o.DetachKeys,
+		Rlimits:    ffiRlimits(o.Rlimits),
 	})
 	return code, wrapFFI(err)
 }
