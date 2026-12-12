@@ -1391,14 +1391,10 @@ func TestPrepareSandboxCreateConfigRejectsInvalidRlimits(t *testing.T) {
 }
 
 func TestSandboxConfigUnmarshalPersistedRlimits(t *testing.T) {
-	raw := []byte(`{
-		"name": "persisted",
-		"image": {"Oci": {"reference": "alpine"}},
-		"rlimits": [
-			{"resource": "Nofile", "soft": 4096, "hard": 4096},
-			{"resource": "FutureLimit", "soft": 1, "hard": 2}
-		]
-	}`)
+	raw, err := os.ReadFile(filepath.Join("testdata", "persisted-sandbox-v0.6.0.json"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
 
 	var cfg SandboxConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil {
@@ -1413,6 +1409,12 @@ func TestSandboxConfigUnmarshalPersistedRlimits(t *testing.T) {
 	if cfg.Rlimits[1].Resource != RlimitResource("FutureLimit") {
 		t.Fatalf("unknown limit was not preserved: %#v", cfg.Rlimits[1])
 	}
+
+	createOptions := buildFFICreateOptions(cfg)
+	if len(createOptions.Rlimits) != 2 || createOptions.Rlimits[0].Resource != "nofile" {
+		t.Fatalf("decoded limits did not round-trip into creation: %#v", createOptions.Rlimits)
+	}
+
 	if err := prepareSandboxCreateConfig(&cfg); !IsKind(err, ErrInvalidConfig) {
 		t.Fatalf("future resource err = %v, want ErrInvalidConfig at creation validation", err)
 	}
@@ -1429,5 +1431,8 @@ func TestConnectOrCreateRlimitsRejectedBeforeDispatch(t *testing.T) {
 		WithSandboxRlimits(Rlimit{Resource: RlimitCore, Soft: 0, Hard: 0}))
 	if !IsKind(err, ErrInvalidConfig) {
 		t.Fatalf("Sandboxes.ConnectOrCreate err = %v, want ErrInvalidConfig", err)
+	}
+	if !strings.Contains(err.Error(), "rlimits") {
+		t.Fatalf("Sandboxes.ConnectOrCreate error did not come from the rlimit guard: %v", err)
 	}
 }

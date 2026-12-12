@@ -1360,8 +1360,13 @@ func TestSandboxRlimitsProgressAndReplace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Config: %v", err)
 	}
-	if _, err := config.Spec.RlimitValues(); err != nil {
+	persistedLimits, err := config.Spec.RlimitValues()
+	if err != nil {
 		t.Fatalf("RlimitValues: %v", err)
+	}
+	if len(persistedLimits) != 1 || persistedLimits[0].Resource != microsandbox.RlimitCore ||
+		persistedLimits[0].Soft != 0 || persistedLimits[0].Hard != 0 {
+		t.Fatalf("progress-created limits = %#v, want core 0/0", persistedLimits)
 	}
 
 	replacement, err := createSandbox(t, ctx, name,
@@ -1394,15 +1399,93 @@ func TestSandboxRlimitsProgressAndReplace(t *testing.T) {
 	}
 }
 
+func TestSandboxesCreateWithProgressRlimits(t *testing.T) {
+	ctx := integrationCtx(t)
+	name := "go-sdk-sandbox-rlimit-retained-progress-" + strings.ReplaceAll(t.Name(), "/", "-")
+	selected, err := microsandbox.ConfiguredContext()
+	if err != nil {
+		t.Fatalf("ConfiguredContext: %v", err)
+	}
+
+	events, results := selected.Sandboxes().CreateWithProgress(ctx, name,
+		microsandbox.WithImage(goIntegrationImage),
+		microsandbox.WithSandboxRlimits(
+			microsandbox.Rlimit{Resource: microsandbox.RlimitCore, Soft: 0, Hard: 0},
+		))
+	for range events {
+	}
+	result := <-results
+	if result.Err != nil {
+		t.Fatalf("Sandboxes.CreateWithProgress: %v", result.Err)
+	}
+	sb := result.Sandbox
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = sb.Stop(stopCtx)
+		_ = sb.Close()
+	})
+
+	config, err := sb.Config(ctx)
+	if err != nil {
+		t.Fatalf("Config: %v", err)
+	}
+	limits, err := config.Spec.RlimitValues()
+	if err != nil {
+		t.Fatalf("RlimitValues: %v", err)
+	}
+	if len(limits) != 1 || limits[0].Resource != microsandbox.RlimitCore ||
+		limits[0].Soft != 0 || limits[0].Hard != 0 {
+		t.Fatalf("retained progress limits = %#v, want core 0/0", limits)
+	}
+
+	out, err := sb.Exec(ctx, "sh", []string{"-c", "ulimit -c"})
+	if err != nil {
+		t.Fatalf("Exec ulimit -c: %v", err)
+	}
+	if strings.TrimSpace(out.Stdout()) != "0" {
+		t.Fatalf("ulimit -c = %q, want 0", strings.TrimSpace(out.Stdout()))
+	}
+}
+
 func TestSandboxRlimitsConnectOrCreateRejected(t *testing.T) {
 	ctx := integrationCtx(t)
 	name := "go-sdk-sandbox-rlimit-connect-" + strings.ReplaceAll(t.Name(), "/", "-")
 	limits := microsandbox.WithSandboxRlimits(
 		microsandbox.Rlimit{Resource: microsandbox.RlimitCore, Soft: 0, Hard: 0},
 	)
+	selected, err := microsandbox.ConfiguredContext()
+	if err != nil {
+		t.Fatalf("ConfiguredContext: %v", err)
+	}
 
-	if _, err := microsandbox.ConnectOrCreateSandbox(ctx, name, microsandbox.WithImage(goIntegrationImage), limits); !microsandbox.IsKind(err, microsandbox.ErrInvalidConfig) {
-		t.Fatalf("absent ConnectOrCreate err = %v, want ErrInvalidConfig", err)
+	connect := map[string]func(context.Context, string, ...microsandbox.SandboxOption) (*microsandbox.Sandbox, error){
+		"package": microsandbox.ConnectOrCreateSandbox,
+		"retained": func(ctx context.Context, name string, options ...microsandbox.SandboxOption) (*microsandbox.Sandbox, error) {
+			return selected.Sandboxes().ConnectOrCreate(ctx, name, options...)
+		},
+	}
+	for entryName, entry := range connect {
+		t.Run(entryName+"/absent", func(t *testing.T) {
+			_, err := entry(ctx, name, microsandbox.WithImage(goIntegrationImage), limits)
+			if !microsandbox.IsKind(err, microsandbox.ErrInvalidConfig) {
+				t.Fatalf("absent ConnectOrCreate err = %v, want ErrInvalidConfig", err)
+			}
+		})
+		t.Run(entryName+"/concurrent", func(t *testing.T) {
+			errs := make(chan error, 2)
+			for range 2 {
+				go func() {
+					_, err := entry(ctx, name, microsandbox.WithImage(goIntegrationImage), limits)
+					errs <- err
+				}()
+			}
+			for range 2 {
+				if err := <-errs; !microsandbox.IsKind(err, microsandbox.ErrInvalidConfig) {
+					t.Fatalf("concurrent ConnectOrCreate err = %v, want ErrInvalidConfig", err)
+				}
+			}
+		})
 	}
 
 	existing, err := createSandbox(t, ctx, name, microsandbox.WithImage(goIntegrationImage))
@@ -1416,8 +1499,12 @@ func TestSandboxRlimitsConnectOrCreateRejected(t *testing.T) {
 		_ = existing.Close()
 	})
 
-	if _, err := microsandbox.ConnectOrCreateSandbox(ctx, name, microsandbox.WithImage(goIntegrationImage), limits); !microsandbox.IsKind(err, microsandbox.ErrInvalidConfig) {
-		t.Fatalf("present ConnectOrCreate err = %v, want ErrInvalidConfig", err)
+	for entryName, entry := range connect {
+		t.Run(entryName+"/present", func(t *testing.T) {
+			if _, err := entry(ctx, name, microsandbox.WithImage(goIntegrationImage), limits); !microsandbox.IsKind(err, microsandbox.ErrInvalidConfig) {
+				t.Fatalf("present ConnectOrCreate err = %v, want ErrInvalidConfig", err)
+			}
+		})
 	}
 }
 
