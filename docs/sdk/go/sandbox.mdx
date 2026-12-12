@@ -2964,6 +2964,7 @@ Point-in-time resource usage snapshot.
 | UpperFreeBytes | `*uint64` | Guest-visible OCI upper filesystem free bytes when the protected reporter is available and fresh |
 | UpperHostAllocatedBytes | `*uint64` | Host-allocated bytes for the writable OCI upper image when available |
 | Uptime | `time.Duration` | Time since the sandbox was created |
+| Timestamp | `time.Time` | Sample time. Zero when an older native library does not report a timestamp |
 
 ### SandboxStopResult
 

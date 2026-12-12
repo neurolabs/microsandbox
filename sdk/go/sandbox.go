@@ -688,22 +688,7 @@ func AllSandboxMetrics(ctx context.Context) (map[string]*Metrics, error) {
 	}
 	out := make(map[string]*Metrics, len(raw))
 	for name, m := range raw {
-		out[name] = &Metrics{
-			CPUPercent:              m.CPUPercent,
-			VCPUTimeNs:              m.VCPUTimeNs,
-			MemoryBytes:             m.MemoryBytes,
-			MemoryAvailableBytes:    m.MemoryAvailableBytes,
-			MemoryHostResidentBytes: m.MemoryHostResidentBytes,
-			MemoryLimitBytes:        m.MemoryLimitBytes,
-			DiskReadBytes:           m.DiskReadBytes,
-			DiskWriteBytes:          m.DiskWriteBytes,
-			NetRxBytes:              m.NetRxBytes,
-			NetTxBytes:              m.NetTxBytes,
-			UpperUsedBytes:          m.UpperUsedBytes,
-			UpperFreeBytes:          m.UpperFreeBytes,
-			UpperHostAllocatedBytes: m.UpperHostAllocatedBytes,
-			Uptime:                  m.Uptime,
-		}
+		out[name] = metricsFromFFI(m)
 	}
 	return out, nil
 }
@@ -1185,22 +1170,7 @@ func (s *Sandbox) Metrics(ctx context.Context) (*Metrics, error) {
 	if err != nil {
 		return nil, wrapFFI(err)
 	}
-	return &Metrics{
-		CPUPercent:              m.CPUPercent,
-		VCPUTimeNs:              m.VCPUTimeNs,
-		MemoryBytes:             m.MemoryBytes,
-		MemoryAvailableBytes:    m.MemoryAvailableBytes,
-		MemoryHostResidentBytes: m.MemoryHostResidentBytes,
-		MemoryLimitBytes:        m.MemoryLimitBytes,
-		DiskReadBytes:           m.DiskReadBytes,
-		DiskWriteBytes:          m.DiskWriteBytes,
-		NetRxBytes:              m.NetRxBytes,
-		NetTxBytes:              m.NetTxBytes,
-		UpperUsedBytes:          m.UpperUsedBytes,
-		UpperFreeBytes:          m.UpperFreeBytes,
-		UpperHostAllocatedBytes: m.UpperHostAllocatedBytes,
-		Uptime:                  m.Uptime,
-	}, nil
+	return metricsFromFFI(m), nil
 }
 
 // Ping checks whether agentd is reachable without refreshing idle activity.
@@ -1243,22 +1213,7 @@ func (h *MetricsStreamHandle) Recv(ctx context.Context) (*Metrics, error) {
 	if m == nil {
 		return nil, nil
 	}
-	return &Metrics{
-		CPUPercent:              m.CPUPercent,
-		VCPUTimeNs:              m.VCPUTimeNs,
-		MemoryBytes:             m.MemoryBytes,
-		MemoryAvailableBytes:    m.MemoryAvailableBytes,
-		MemoryHostResidentBytes: m.MemoryHostResidentBytes,
-		MemoryLimitBytes:        m.MemoryLimitBytes,
-		DiskReadBytes:           m.DiskReadBytes,
-		DiskWriteBytes:          m.DiskWriteBytes,
-		NetRxBytes:              m.NetRxBytes,
-		NetTxBytes:              m.NetTxBytes,
-		UpperUsedBytes:          m.UpperUsedBytes,
-		UpperFreeBytes:          m.UpperFreeBytes,
-		UpperHostAllocatedBytes: m.UpperHostAllocatedBytes,
-		Uptime:                  m.Uptime,
-	}, nil
+	return metricsFromFFI(m), nil
 }
 
 // Close stops the metrics stream and releases Rust-side resources.
@@ -1299,4 +1254,34 @@ type Metrics struct {
 	UpperFreeBytes          *uint64
 	UpperHostAllocatedBytes *uint64
 	Uptime                  time.Duration
+	// Timestamp is when the sample was taken. It is the zero value when an
+	// older native library does not report a timestamp.
+	Timestamp time.Time
+}
+
+// metricsFromFFI converts a native metrics sample into the public type.
+func metricsFromFFI(m *ffi.Metrics) *Metrics {
+	if m == nil {
+		return nil
+	}
+	out := &Metrics{
+		CPUPercent:              m.CPUPercent,
+		VCPUTimeNs:              m.VCPUTimeNs,
+		MemoryBytes:             m.MemoryBytes,
+		MemoryAvailableBytes:    m.MemoryAvailableBytes,
+		MemoryHostResidentBytes: m.MemoryHostResidentBytes,
+		MemoryLimitBytes:        m.MemoryLimitBytes,
+		DiskReadBytes:           m.DiskReadBytes,
+		DiskWriteBytes:          m.DiskWriteBytes,
+		NetRxBytes:              m.NetRxBytes,
+		NetTxBytes:              m.NetTxBytes,
+		UpperUsedBytes:          m.UpperUsedBytes,
+		UpperFreeBytes:          m.UpperFreeBytes,
+		UpperHostAllocatedBytes: m.UpperHostAllocatedBytes,
+		Uptime:                  m.Uptime,
+	}
+	if m.TimestampUnixMs != nil {
+		out.Timestamp = time.UnixMilli(*m.TimestampUnixMs).UTC()
+	}
+	return out
 }

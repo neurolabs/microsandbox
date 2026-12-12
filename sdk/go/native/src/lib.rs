@@ -4930,6 +4930,7 @@ fn metrics_json(m: &microsandbox::sandbox::SandboxMetrics) -> serde_json::Value 
         "upper_free_bytes": m.upper_free_bytes,
         "upper_host_allocated_bytes": m.upper_host_allocated_bytes,
         "uptime_secs": m.uptime.as_secs(),
+        "timestamp_unix_ms": m.timestamp.timestamp_millis(),
     })
 }
 
@@ -8798,5 +8799,29 @@ mod tests {
         // Debug output of the patch must redact the raw secret material.
         let debug = format!("{:?}", opts.patch);
         assert!(!debug.contains("sk_test_123"), "debug output leaks value");
+    }
+
+    #[test]
+    fn metrics_json_includes_timestamp() {
+        let sample = microsandbox::sandbox::SandboxMetrics {
+            cpu_percent: 0.0,
+            vcpu_time_ns: 0,
+            memory_bytes: 0,
+            memory_available_bytes: None,
+            memory_host_resident_bytes: None,
+            memory_limit_bytes: 0,
+            disk_read_bytes: 0,
+            disk_write_bytes: 0,
+            net_rx_bytes: 0,
+            net_tx_bytes: 0,
+            upper_used_bytes: None,
+            upper_free_bytes: None,
+            upper_host_allocated_bytes: None,
+            uptime: std::time::Duration::ZERO,
+            timestamp: chrono::DateTime::from_timestamp_millis(1_700_000_000_123).unwrap(),
+        };
+
+        let json = metrics_json(&sample);
+        assert_eq!(json["timestamp_unix_ms"], 1_700_000_000_123i64);
     }
 }

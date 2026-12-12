@@ -3992,6 +3992,7 @@ type Metrics struct {
 	UpperFreeBytes          *uint64       `json:"upper_free_bytes"`
 	UpperHostAllocatedBytes *uint64       `json:"upper_host_allocated_bytes"`
 	UptimeSecs              uint64        `json:"uptime_secs"`
+	TimestampUnixMs         *int64        `json:"timestamp_unix_ms"`
 	Uptime                  time.Duration `json:"-"`
 }
 
@@ -4081,6 +4082,7 @@ func (h *MetricsStreamHandle) Recv(ctx context.Context) (*Metrics, error) {
 		UpperFreeBytes          *uint64 `json:"upper_free_bytes"`
 		UpperHostAllocatedBytes *uint64 `json:"upper_host_allocated_bytes"`
 		UptimeSecs              uint64  `json:"uptime_secs"`
+		TimestampUnixMs         *int64  `json:"timestamp_unix_ms"`
 	}
 	if err := json.Unmarshal([]byte(out), &raw); err != nil {
 		return nil, fmt.Errorf("parse metrics_recv: %w", err)
@@ -4103,6 +4105,7 @@ func (h *MetricsStreamHandle) Recv(ctx context.Context) (*Metrics, error) {
 		UpperFreeBytes:          raw.UpperFreeBytes,
 		UpperHostAllocatedBytes: raw.UpperHostAllocatedBytes,
 		UptimeSecs:              raw.UptimeSecs,
+		TimestampUnixMs:         raw.TimestampUnixMs,
 		Uptime:                  time.Duration(raw.UptimeSecs) * time.Second,
 	}
 	return m, nil
@@ -6422,6 +6425,7 @@ func (library *Library) SandboxHandleMetrics(ctx context.Context, name string) (
 		UpperFreeBytes          *uint64 `json:"upper_free_bytes"`
 		UpperHostAllocatedBytes *uint64 `json:"upper_host_allocated_bytes"`
 		UptimeSecs              uint64  `json:"uptime_secs"`
+		TimestampUnixMs         *int64  `json:"timestamp_unix_ms"`
 	}
 	if err := json.Unmarshal([]byte(out), &raw); err != nil {
 		return nil, fmt.Errorf("parse sandbox_handle_metrics: %w", err)
@@ -6441,6 +6445,7 @@ func (library *Library) SandboxHandleMetrics(ctx context.Context, name string) (
 		UpperFreeBytes:          raw.UpperFreeBytes,
 		UpperHostAllocatedBytes: raw.UpperHostAllocatedBytes,
 		UptimeSecs:              raw.UptimeSecs,
+		TimestampUnixMs:         raw.TimestampUnixMs,
 		Uptime:                  time.Duration(raw.UptimeSecs) * time.Second,
 	}, nil
 }
