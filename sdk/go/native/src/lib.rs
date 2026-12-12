@@ -47,6 +47,7 @@ mod resize;
 mod resize_operations;
 mod resource;
 mod restore;
+mod rlimit;
 mod service;
 mod setup;
 mod snapshot_objects;

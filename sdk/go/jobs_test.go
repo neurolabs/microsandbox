@@ -3,6 +3,7 @@ package microsandbox
 import (
 	"encoding/base64"
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -60,5 +61,17 @@ func TestApplyJobStdinBytesRejectsOversize(t *testing.T) {
 	cfg := jobExecConfig{ExecConfig: ExecConfig{StdinBytes: make([]byte, 64*1024+1)}}
 	if err := applyJobStdinBytes(&cfg); !IsKind(err, ErrInvalidConfig) {
 		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestJobResourceLimitsMatchDeprecatedOption(t *testing.T) {
+	legacy := jobExecConfig{}
+	WithJobRlimits(JobRlimit{Resource: "nofile", Soft: 64, Hard: 128}).applyJob(&legacy)
+
+	canonical := jobExecConfig{}
+	WithJobResourceLimits(Rlimit{Resource: RlimitNofile, Soft: 64, Hard: 128}).applyJob(&canonical)
+
+	if !reflect.DeepEqual(legacy.limits, canonical.limits) {
+		t.Fatalf("legacy %#v != canonical %#v", legacy.limits, canonical.limits)
 	}
 }

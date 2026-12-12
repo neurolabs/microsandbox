@@ -51,7 +51,7 @@ struct Launch {
     #[serde(default)]
     tty: bool,
     #[serde(default)]
-    rlimits: Vec<microsandbox::sandbox::exec::Rlimit>,
+    rlimits: Vec<crate::rlimit::GoRlimit>,
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -137,6 +137,11 @@ async fn dispatch(sandbox_handle: u64, value: Value) -> Result<Value, FfiError> 
     if op == "start" {
         let sb = get(sandbox_handle)?;
         let launch: Launch = serde_json::from_value(value["options"].clone()).map_err(invalid)?;
+        let rlimits = launch
+            .rlimits
+            .into_iter()
+            .map(crate::rlimit::to_core)
+            .collect::<Result<Vec<_>, _>>()?;
         let input = launch
             .input_base64
             .map(|input| STANDARD.decode(input).map_err(invalid))
@@ -153,7 +158,7 @@ async fn dispatch(sandbox_handle: u64, value: Value) -> Result<Value, FfiError> 
                 for (key, value) in launch.env {
                     b = b.env(key, value);
                 }
-                for limit in launch.rlimits {
+                for limit in rlimits {
                     b = b.rlimit_range(limit.resource, limit.soft, limit.hard);
                 }
                 if let Some(ms) = launch.timeout_ms {

@@ -115,7 +115,7 @@ type JobExecOption interface{ applyJob(*jobExecConfig) }
 type jobExecConfig struct {
 	ExecConfig
 	input  *[]byte
-	limits []JobRlimit
+	limits []Rlimit
 }
 
 func (o ExecOption) applyJob(c *jobExecConfig) { o(&c.ExecConfig) }
@@ -125,10 +125,17 @@ type jobExecOption func(*jobExecConfig)
 func (o jobExecOption) applyJob(c *jobExecConfig) { o(c) }
 
 // JobRlimit is a Linux resource limit, for example resource "nofile".
+//
+// Deprecated: use Rlimit.
 type JobRlimit struct {
 	Resource string `json:"resource"`
 	Soft     uint64 `json:"soft"`
 	Hard     uint64 `json:"hard"`
+}
+
+// ToRlimit converts a legacy JobRlimit into the canonical typed limit.
+func (r JobRlimit) ToRlimit() Rlimit {
+	return Rlimit{Resource: RlimitResource(r.Resource), Soft: r.Soft, Hard: r.Hard}
 }
 
 // WithJobInput provides at most 64 KiB of finite input, then EOF. Larger input uses attachment writes.
@@ -137,10 +144,21 @@ func WithJobInput(data []byte) JobExecOption {
 	return jobExecOption(func(c *jobExecConfig) { c.input = &bytes; c.StdinPipe = true })
 }
 
-// WithJobRlimits sets per-command resource limits.
-func WithJobRlimits(limits ...JobRlimit) JobExecOption {
-	copy := append([]JobRlimit(nil), limits...)
+// WithJobResourceLimits sets per-command resource limits.
+func WithJobResourceLimits(limits ...Rlimit) JobExecOption {
+	copy := append([]Rlimit(nil), limits...)
 	return jobExecOption(func(c *jobExecConfig) { c.limits = copy })
+}
+
+// WithJobRlimits sets per-command resource limits.
+//
+// Deprecated: use WithJobResourceLimits.
+func WithJobRlimits(limits ...JobRlimit) JobExecOption {
+	converted := make([]Rlimit, 0, len(limits))
+	for _, limit := range limits {
+		converted = append(converted, limit.ToRlimit())
+	}
+	return WithJobResourceLimits(converted...)
 }
 
 // WithExecStdinNull closes detached pipe input after startup.
@@ -273,6 +291,9 @@ func (s *Sandbox) ExecDetached(ctx context.Context, cmd string, args []string, o
 		return nil, fmt.Errorf("job timeout must be positive")
 	}
 	if err := applyJobStdinBytes(&cfg); err != nil {
+		return nil, err
+	}
+	if err := validateRlimits(cfg.limits); err != nil {
 		return nil, err
 	}
 	options := map[string]any{"cmd": cmd, "args": args, "tty": cfg.TTY, "no_stdin": !cfg.StdinPipe, "rlimits": cfg.limits}

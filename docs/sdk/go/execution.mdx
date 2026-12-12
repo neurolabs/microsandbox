@@ -946,6 +946,7 @@ Configures a single [`Exec`](#sb-exec) or [`ExecStream`](#sb-execstream) call. M
 | `Cwd` | `string` | Working directory inside the guest |
 | `Timeout` | `time.Duration` | Kill the process after this duration; sub-second precision is rounded up |
 | `StdinPipe` | `bool` | Enable a stdin pipe; required for [`TakeStdin`](#h-takestdin) |
+| `StdinBytes` | `[]byte` | Fixed stdin bytes; nil means unset, empty means explicit empty input |
 | `TTY` | `bool` | Allocate a pseudo-terminal; default `false` |
 | `User` | `string` | Guest user (UID or name) |
 | `Env` | `map[string]string` | Per-command environment variables |
@@ -959,6 +960,28 @@ type ExecOption func(*ExecConfig)
 ```
 
 A functional option that mutates an [`ExecConfig`](#execconfig). Construct them with the `WithExec*` functions below.
+
+### Rlimit
+
+<p className="msb-backref">Accepted by <a href="#withjobresourcelimits">WithJobResourceLimits()</a></p>
+
+```go
+type Rlimit struct {
+    Resource RlimitResource
+    Soft     uint64
+    Hard     uint64
+}
+```
+
+One POSIX resource limit. `Soft` must not exceed `Hard`; unknown resources and inverted ranges return `ErrInvalidConfig` before dispatch.
+
+### RlimitResource
+
+```go
+type RlimitResource string
+```
+
+Lowercase resource name. Constants: `RlimitCPU`, `RlimitFsize`, `RlimitData`, `RlimitStack`, `RlimitCore`, `RlimitRSS`, `RlimitNproc`, `RlimitNofile`, `RlimitMemlock`, `RlimitAS`, `RlimitLocks`, `RlimitSigpending`, `RlimitMsgqueue`, `RlimitNice`, `RlimitRtprio`, `RlimitRttime`.
 
 ## Managed jobs
 
@@ -1165,13 +1188,33 @@ func WithJobInput(data []byte) JobExecOption
 
 Send at most 64 KiB of input, then EOF. Use attachment writes for larger input.
 
+#### <span className="msb-hn">WithJobResourceLimits()</span>
+
+```go
+func WithJobResourceLimits(limits ...Rlimit) JobExecOption
+```
+
+Set per-command Linux resource limits using the canonical [`Rlimit`](#rlimit) type. Values are validated before dispatch.
+
 #### <span className="msb-hn">WithJobRlimits()</span>
 
 ```go
 func WithJobRlimits(limits ...JobRlimit) JobExecOption
 ```
 
+<p className="msb-label">Deprecated</p>
+
 Set Linux resource limits. `JobRlimit` contains `Resource string`, `Soft uint64`, and `Hard uint64`.
+
+Deprecated: use [`Rlimit`](#rlimit) and [`WithJobResourceLimits`](#withjobresourcelimits). The legacy option remains source-compatible; [`JobRlimit.ToRlimit`](#jobrlimit-torlimit) converts an old value to the canonical type.
+
+#### <span className="msb-hn">JobRlimit.ToRlimit()</span>
+
+```go
+func (r JobRlimit) ToRlimit() Rlimit
+```
+
+Convert a legacy `JobRlimit` to a typed [`Rlimit`](#rlimit).
 
 #### <span className="msb-hn">WithExecStdinNull()</span>
 
