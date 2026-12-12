@@ -85,3 +85,35 @@ func TestJobRlimitsUseCoreResourceSpelling(t *testing.T) {
 		t.Fatalf("wire = %#v", wire)
 	}
 }
+
+func TestBuildJobStartOptionsMapsExecRlimits(t *testing.T) {
+	cfg := jobExecConfig{ExecConfig: ExecConfig{
+		Rlimits: []Rlimit{{Resource: RlimitNofile, Soft: 64, Hard: 128}},
+	}}
+	options, err := buildJobStartOptions("true", nil, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, ok := options["rlimits"].([]jobRlimitJSON)
+	if !ok || len(wire) != 1 || wire[0].Resource != "Nofile" || wire[0].Soft != 64 {
+		t.Fatalf("rlimits = %#v", options["rlimits"])
+	}
+}
+
+func TestBuildJobStartOptionsRejectsTwoLimitSourcesInEitherOrder(t *testing.T) {
+	execLimit := WithExecRlimits(Rlimit{Resource: RlimitNofile, Soft: 64, Hard: 128})
+	jobLimit := WithJobResourceLimits(Rlimit{Resource: RlimitNproc, Soft: 8, Hard: 16})
+
+	for name, apply := range map[string]func(*jobExecConfig){
+		"exec-then-job": func(cfg *jobExecConfig) { execLimit(&cfg.ExecConfig); jobLimit.applyJob(cfg) },
+		"job-then-exec": func(cfg *jobExecConfig) { jobLimit.applyJob(cfg); execLimit(&cfg.ExecConfig) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := jobExecConfig{ExecConfig: ExecConfig{StdinPipe: true}}
+			apply(&cfg)
+			if _, err := buildJobStartOptions("true", nil, &cfg); !IsKind(err, ErrInvalidConfig) {
+				t.Fatalf("err = %v, want ErrInvalidConfig", err)
+			}
+		})
+	}
+}

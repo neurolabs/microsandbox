@@ -1712,6 +1712,9 @@ type ExecConfig struct {
 	// StdinBytes supplies fixed input and closes stdin after it is written.
 	// A nil slice means unset; an empty non-nil slice supplies empty input.
 	StdinBytes []byte
+	// Rlimits apply to this command. The slice is copied by WithExecRlimits;
+	// direct literals are validated before dispatch.
+	Rlimits []Rlimit
 }
 
 // ExecOption is a functional option for Exec.
@@ -1771,6 +1774,13 @@ func WithExecEnv(env map[string]string) ExecOption {
 			o.Env[k] = v
 		}
 	}
+}
+
+// WithExecRlimits sets resource limits for this command. The slice is copied
+// and replaces any previously configured exec limits.
+func WithExecRlimits(limits ...Rlimit) ExecOption {
+	copy := append([]Rlimit(nil), limits...)
+	return func(o *ExecConfig) { o.Rlimits = copy }
 }
 
 // ---------------------------------------------------------------------------

@@ -157,3 +157,29 @@ func TestExecStdinOptionsLastWins(t *testing.T) {
 		t.Fatalf("bytes did not win: %#v", opts)
 	}
 }
+
+func TestExecOptionsToFFIValidatesAndNormalizesRlimits(t *testing.T) {
+	opts, err := execOptionsToFFI(ExecConfig{
+		Rlimits: []Rlimit{{Resource: "Nofile", Soft: 64, Hard: 128}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(opts.Rlimits) != 1 || opts.Rlimits[0].Resource != "nofile" {
+		t.Fatalf("rlimits = %#v", opts.Rlimits)
+	}
+
+	_, err = execOptionsToFFI(ExecConfig{
+		Rlimits: []Rlimit{{Resource: "bogus", Soft: 1, Hard: 2}},
+	})
+	if !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("unknown resource err = %v, want ErrInvalidConfig", err)
+	}
+
+	_, err = execOptionsToFFI(ExecConfig{
+		Rlimits: []Rlimit{{Resource: RlimitNofile, Soft: 2, Hard: 1}},
+	})
+	if !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("inverted range err = %v, want ErrInvalidConfig", err)
+	}
+}

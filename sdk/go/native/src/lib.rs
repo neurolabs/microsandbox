@@ -2826,6 +2826,12 @@ pub extern "C" fn msb_supports_attach_rlimits() -> bool {
     true
 }
 
+/// Capability marker for per-exec resource limits in the Go bindings.
+#[unsafe(no_mangle)]
+pub extern "C" fn msb_supports_exec_rlimits() -> bool {
+    true
+}
+
 fn parse_sandbox_modify_opts(raw: &str) -> Result<SandboxModifyOpts, FfiError> {
     serde_json::from_str(raw)
         .map_err(|e| FfiError::invalid_argument(format!("invalid modify opts JSON: {e}")))
@@ -4846,7 +4852,51 @@ struct ExecOpts {
     user: Option<String>,
     stdin_b64: Option<String>,
     #[serde(default)]
+    rlimits: Vec<crate::rlimit::GoRlimit>,
+    #[serde(default)]
     env: HashMap<String, String>,
+}
+
+/// Decode the Go wire rlimit shape into core exec limits.
+fn decode_go_rlimits(limits: Vec<crate::rlimit::GoRlimit>) -> Result<Vec<Rlimit>, FfiError> {
+    limits.into_iter().map(Rlimit::try_from).collect()
+}
+
+/// Apply the shared exec option fields and resource limits to a builder.
+fn configure_exec_options(
+    mut builder: microsandbox::sandbox::exec::ExecOptionsBuilder,
+    opts: ExecOpts,
+    stdin_bytes: Option<Vec<u8>>,
+    rlimits: Vec<Rlimit>,
+) -> microsandbox::sandbox::exec::ExecOptionsBuilder {
+    if let Some(args) = opts.args {
+        builder = builder.args(args);
+    }
+    if opts.stdin_pipe.unwrap_or(false) {
+        builder = builder.stdin_pipe();
+    }
+    if let Some(bytes) = stdin_bytes {
+        builder = builder.stdin_bytes(bytes);
+    }
+    if let Some(cwd) = opts.cwd {
+        builder = builder.cwd(cwd);
+    }
+    if let Some(tty) = opts.tty {
+        builder = builder.tty(tty);
+    }
+    if let Some(secs) = opts.timeout_secs {
+        builder = builder.timeout(Duration::from_secs(secs));
+    }
+    if let Some(user) = opts.user {
+        builder = builder.user(user);
+    }
+    for (key, value) in opts.env {
+        builder = builder.env(key, value);
+    }
+    for limit in rlimits {
+        builder = builder.rlimit_range(limit.resource, limit.soft, limit.hard);
+    }
+    builder
 }
 
 /// Decode fixed stdin bytes and reject a conflicting pipe request.
@@ -4878,34 +4928,14 @@ pub unsafe extern "C" fn msb_sandbox_exec(
         let sb = get(handle)?;
         let cmd = unsafe { cstr(cmd) }?;
         let opts_raw = unsafe { cstr(exec_opts_json) }?;
-        let opts: ExecOpts = serde_json::from_str(&opts_raw)
+        let mut opts: ExecOpts = serde_json::from_str(&opts_raw)
             .map_err(|e| FfiError::invalid_argument(format!("invalid exec opts: {e}")))?;
+        let rlimits = decode_go_rlimits(std::mem::take(&mut opts.rlimits))?;
         let stdin_bytes = decode_exec_stdin(&opts)?;
         Ok(Box::pin(async move {
             let output = sb
-                .exec_with(&cmd, |mut b| {
-                    if let Some(args) = opts.args {
-                        b = b.args(args);
-                    }
-                    if let Some(bytes) = stdin_bytes {
-                        b = b.stdin_bytes(bytes);
-                    }
-                    if let Some(cwd) = opts.cwd {
-                        b = b.cwd(cwd);
-                    }
-                    if let Some(tty) = opts.tty {
-                        b = b.tty(tty);
-                    }
-                    if let Some(secs) = opts.timeout_secs {
-                        b = b.timeout(Duration::from_secs(secs));
-                    }
-                    if let Some(u) = opts.user {
-                        b = b.user(u);
-                    }
-                    for (k, v) in opts.env {
-                        b = b.env(k, v);
-                    }
-                    b
+                .exec_with(&cmd, |builder| {
+                    configure_exec_options(builder, opts, stdin_bytes, rlimits)
                 })
                 .await
                 .map_err(FfiError::from)?;
@@ -4927,34 +4957,14 @@ pub unsafe extern "C" fn msb_sandbox_exec_default(
     run_c(cancel_id, buf, buf_len, || {
         let sb = get(handle)?;
         let opts_raw = unsafe { cstr(exec_opts_json) }?;
-        let opts: ExecOpts = serde_json::from_str(&opts_raw)
+        let mut opts: ExecOpts = serde_json::from_str(&opts_raw)
             .map_err(|e| FfiError::invalid_argument(format!("invalid exec opts: {e}")))?;
+        let rlimits = decode_go_rlimits(std::mem::take(&mut opts.rlimits))?;
         let stdin_bytes = decode_exec_stdin(&opts)?;
         Ok(Box::pin(async move {
             let output = sb
-                .exec_default_with(|mut b| {
-                    if let Some(args) = opts.args {
-                        b = b.args(args);
-                    }
-                    if let Some(bytes) = stdin_bytes {
-                        b = b.stdin_bytes(bytes);
-                    }
-                    if let Some(cwd) = opts.cwd {
-                        b = b.cwd(cwd);
-                    }
-                    if let Some(tty) = opts.tty {
-                        b = b.tty(tty);
-                    }
-                    if let Some(secs) = opts.timeout_secs {
-                        b = b.timeout(Duration::from_secs(secs));
-                    }
-                    if let Some(user) = opts.user {
-                        b = b.user(user);
-                    }
-                    for (key, value) in opts.env {
-                        b = b.env(key, value);
-                    }
-                    b
+                .exec_default_with(|builder| {
+                    configure_exec_options(builder, opts, stdin_bytes, rlimits)
                 })
                 .await
                 .map_err(FfiError::from)?;
@@ -5722,38 +5732,15 @@ pub unsafe extern "C" fn msb_sandbox_exec_stream(
         let sb = get(handle)?;
         let cmd = unsafe { cstr(cmd) }?;
         let opts_raw = unsafe { cstr(exec_opts_json) }?;
-        let opts: ExecOpts = serde_json::from_str(&opts_raw)
+        let mut opts: ExecOpts = serde_json::from_str(&opts_raw)
             .map_err(|e| FfiError::invalid_argument(format!("invalid exec opts: {e}")))?;
+        let rlimits = decode_go_rlimits(std::mem::take(&mut opts.rlimits))?;
         let stdin_bytes = decode_exec_stdin(&opts)?;
         Ok(Box::pin(async move {
             let stdin_pipe = opts.stdin_pipe.unwrap_or(false);
             let exec_handle = sb
-                .exec_stream_with(&cmd, |mut b| {
-                    if let Some(args) = opts.args {
-                        b = b.args(args);
-                    }
-                    if stdin_pipe {
-                        b = b.stdin_pipe();
-                    }
-                    if let Some(bytes) = stdin_bytes {
-                        b = b.stdin_bytes(bytes);
-                    }
-                    if let Some(tty) = opts.tty {
-                        b = b.tty(tty);
-                    }
-                    if let Some(cwd) = opts.cwd {
-                        b = b.cwd(cwd);
-                    }
-                    if let Some(secs) = opts.timeout_secs {
-                        b = b.timeout(Duration::from_secs(secs));
-                    }
-                    if let Some(u) = opts.user {
-                        b = b.user(u);
-                    }
-                    for (k, v) in opts.env {
-                        b = b.env(k, v);
-                    }
-                    b
+                .exec_stream_with(&cmd, |builder| {
+                    configure_exec_options(builder, opts, stdin_bytes, rlimits)
                 })
                 .await
                 .map_err(FfiError::from)?;
@@ -5782,38 +5769,15 @@ pub unsafe extern "C" fn msb_sandbox_exec_default_stream(
     run_c(cancel_id, buf, buf_len, || {
         let sb = get(handle)?;
         let opts_raw = unsafe { cstr(exec_opts_json) }?;
-        let opts: ExecOpts = serde_json::from_str(&opts_raw)
+        let mut opts: ExecOpts = serde_json::from_str(&opts_raw)
             .map_err(|e| FfiError::invalid_argument(format!("invalid exec opts: {e}")))?;
+        let rlimits = decode_go_rlimits(std::mem::take(&mut opts.rlimits))?;
         let stdin_bytes = decode_exec_stdin(&opts)?;
         Ok(Box::pin(async move {
             let stdin_pipe = opts.stdin_pipe.unwrap_or(false);
             let exec_handle = sb
-                .exec_default_stream_with(|mut b| {
-                    if let Some(args) = opts.args {
-                        b = b.args(args);
-                    }
-                    if stdin_pipe {
-                        b = b.stdin_pipe();
-                    }
-                    if let Some(bytes) = stdin_bytes {
-                        b = b.stdin_bytes(bytes);
-                    }
-                    if let Some(tty) = opts.tty {
-                        b = b.tty(tty);
-                    }
-                    if let Some(cwd) = opts.cwd {
-                        b = b.cwd(cwd);
-                    }
-                    if let Some(secs) = opts.timeout_secs {
-                        b = b.timeout(Duration::from_secs(secs));
-                    }
-                    if let Some(user) = opts.user {
-                        b = b.user(user);
-                    }
-                    for (key, value) in opts.env {
-                        b = b.env(key, value);
-                    }
-                    b
+                .exec_default_stream_with(|builder| {
+                    configure_exec_options(builder, opts, stdin_bytes, rlimits)
                 })
                 .await
                 .map_err(FfiError::from)?;
@@ -8950,5 +8914,40 @@ mod tests {
     #[test]
     fn attach_opts_rejects_unknown_fields() {
         assert!(serde_json::from_str::<AttachOpts>(r#"{"unknown_option":true}"#).is_err());
+    }
+
+    #[test]
+    fn exec_opts_decodes_lowercase_rlimits() {
+        let opts: ExecOpts =
+            serde_json::from_str(r#"{"rlimits":[{"resource":"nofile","soft":64,"hard":128}]}"#)
+                .expect("decode exec opts");
+        assert_eq!(opts.rlimits.len(), 1);
+        assert_eq!(opts.rlimits[0].resource, "nofile");
+    }
+
+    #[test]
+    fn configure_exec_options_applies_rlimits() {
+        use microsandbox::sandbox::exec::{ExecOptionsBuilder, RlimitResource};
+
+        let mut opts: ExecOpts =
+            serde_json::from_str(r#"{"rlimits":[{"resource":"nofile","soft":64,"hard":128}]}"#)
+                .expect("decode exec opts");
+        let rlimits = decode_go_rlimits(std::mem::take(&mut opts.rlimits))
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        let built = configure_exec_options(ExecOptionsBuilder::default(), opts, None, rlimits)
+            .build()
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(built.rlimits.len(), 1);
+        assert_eq!(built.rlimits[0].resource, RlimitResource::Nofile);
+        assert_eq!(built.rlimits[0].soft, 64);
+        assert_eq!(built.rlimits[0].hard, 128);
+    }
+
+    #[test]
+    fn exec_opts_rejects_unknown_rlimit_resource() {
+        let opts: ExecOpts =
+            serde_json::from_str(r#"{"rlimits":[{"resource":"bogus","soft":1,"hard":2}]}"#)
+                .expect("decode exec opts");
+        assert!(decode_go_rlimits(opts.rlimits).is_err());
     }
 }

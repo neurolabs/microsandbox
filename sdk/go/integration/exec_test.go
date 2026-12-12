@@ -607,6 +607,105 @@ func TestAttachRlimits(t *testing.T) {
 	}
 }
 
+// TestExecRlimitEntryPoints verifies that per-exec limits reach the guest on
+// the collected, streaming, and shell entry points.
+func TestExecRlimitEntryPoints(t *testing.T) {
+	sb := sharedTestSandbox(t)
+	ctx := integrationCtx(t)
+	limits := microsandbox.WithExecRlimits(microsandbox.Rlimit{
+		Resource: microsandbox.RlimitNofile, Soft: 128, Hard: 128,
+	})
+
+	out, err := sb.Exec(ctx, "sh", []string{"-c", "ulimit -n"}, limits)
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if strings.TrimSpace(out.Stdout()) != "128" {
+		t.Fatalf("Exec ulimit -n = %q, want 128", strings.TrimSpace(out.Stdout()))
+	}
+
+	shellOut, err := sb.Shell(ctx, "ulimit -n", limits)
+	if err != nil {
+		t.Fatalf("Shell: %v", err)
+	}
+	if strings.TrimSpace(shellOut.Stdout()) != "128" {
+		t.Fatalf("Shell ulimit -n = %q, want 128", strings.TrimSpace(shellOut.Stdout()))
+	}
+
+	handle, err := sb.ExecStream(ctx, "sh", []string{"-c", "ulimit -n"}, limits)
+	if err != nil {
+		t.Fatalf("ExecStream: %v", err)
+	}
+	defer handle.Close()
+	streamOut, err := handle.Collect(ctx)
+	if err != nil {
+		t.Fatalf("ExecStream Collect: %v", err)
+	}
+	if strings.TrimSpace(streamOut.Stdout()) != "128" {
+		t.Fatalf("ExecStream ulimit -n = %q, want 128", strings.TrimSpace(streamOut.Stdout()))
+	}
+
+	shellHandle, err := sb.ShellStream(ctx, "ulimit -n", limits)
+	if err != nil {
+		t.Fatalf("ShellStream: %v", err)
+	}
+	defer shellHandle.Close()
+	shellStreamOut, err := shellHandle.Collect(ctx)
+	if err != nil {
+		t.Fatalf("ShellStream Collect: %v", err)
+	}
+	if strings.TrimSpace(shellStreamOut.Stdout()) != "128" {
+		t.Fatalf("ShellStream ulimit -n = %q, want 128", strings.TrimSpace(shellStreamOut.Stdout()))
+	}
+}
+
+// TestExecDefaultRlimits verifies the default-workload entry points apply
+// per-exec limits.
+func TestExecDefaultRlimits(t *testing.T) {
+	ctx := integrationCtx(t)
+	name := "go-sdk-execdefault-rlimit-" + t.Name()
+
+	sb, err := createSandbox(t, ctx, name,
+		microsandbox.WithImage(goIntegrationImage),
+		microsandbox.WithEntrypoint("/bin/sh"),
+		microsandbox.WithCmd("-c", "ulimit -n"),
+	)
+	if err != nil {
+		t.Fatalf("CreateSandbox: %v", err)
+	}
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = sb.Stop(stopCtx)
+		_ = sb.Close()
+	})
+
+	limits := microsandbox.WithExecRlimits(microsandbox.Rlimit{
+		Resource: microsandbox.RlimitNofile, Soft: 128, Hard: 128,
+	})
+
+	out, err := sb.ExecDefault(ctx, limits)
+	if err != nil {
+		t.Fatalf("ExecDefault: %v", err)
+	}
+	if strings.TrimSpace(out.Stdout()) != "128" {
+		t.Fatalf("ExecDefault ulimit -n = %q, want 128", strings.TrimSpace(out.Stdout()))
+	}
+
+	handle, err := sb.ExecDefaultStream(ctx, limits)
+	if err != nil {
+		t.Fatalf("ExecDefaultStream: %v", err)
+	}
+	defer handle.Close()
+	streamOut, err := handle.Collect(ctx)
+	if err != nil {
+		t.Fatalf("ExecDefaultStream Collect: %v", err)
+	}
+	if strings.TrimSpace(streamOut.Stdout()) != "128" {
+		t.Fatalf("ExecDefaultStream ulimit -n = %q, want 128", strings.TrimSpace(streamOut.Stdout()))
+	}
+}
+
 // TestExecStdinBytesPreservesBinary verifies that non-UTF-8 stdin bytes
 // round-trip through the base64 FFI field without text conversion.
 func TestExecStdinBytesPreservesBinary(t *testing.T) {

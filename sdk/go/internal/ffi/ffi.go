@@ -1263,6 +1263,9 @@ bool provider_has_metrics_sample_options(msb_library *library) {
 bool provider_has_attach_rlimits(msb_library *library) {
     return library->handle && dlsym(library->handle, "msb_supports_attach_rlimits") != NULL;
 }
+bool provider_has_exec_rlimits(msb_library *library) {
+    return library->handle && dlsym(library->handle, "msb_supports_exec_rlimits") != NULL;
+}
 char *provider_call_execution_result(msb_library *library, uint64_t cancel, uint64_t handle, const char *op, const char *command, const char *options, uint8_t **output, size_t *len) {
     return library->ptr_msb_execution_result(cancel, handle, op, command, options, output, len);
 }
@@ -3195,6 +3198,7 @@ type ExecOptions struct {
 	User        string            `json:"user,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
 	StdinB64    *string           `json:"stdin_b64,omitempty"`
+	Rlimits     []Rlimit          `json:"rlimits,omitempty"`
 }
 
 // ExecResult is the collected output of a completed command.
@@ -3248,12 +3252,37 @@ func (s *Sandbox) RequireExecStdinBytes() error {
 	return s.lib().requireExecStdinBytes()
 }
 
+func (library *Library) requireExecRlimits() error {
+	if !bool(C.provider_has_exec_rlimits(library.table)) {
+		return &Error{
+			Kind:    KindUnsupportedOperation,
+			Message: "per-exec resource limits require an updated microsandbox native library",
+		}
+	}
+	return nil
+}
+
+// RequireExecRlimits refuses per-exec limits on a native library that predates
+// the capability marker. Callers use it before other native work, such as
+// configured-shell lookup.
+func (s *Sandbox) RequireExecRlimits() error {
+	if err := s.lib().ensureLoaded(); err != nil {
+		return err
+	}
+	return s.lib().requireExecRlimits()
+}
+
 func (s *Sandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (*ExecResult, error) {
 	if err := s.lib().ensureLoaded(); err != nil {
 		return nil, err
 	}
 	if opts.StdinB64 != nil {
 		if err := s.lib().requireExecStdinBytes(); err != nil {
+			return nil, err
+		}
+	}
+	if len(opts.Rlimits) > 0 {
+		if err := s.lib().requireExecRlimits(); err != nil {
 			return nil, err
 		}
 	}
@@ -3286,6 +3315,11 @@ func (s *Sandbox) ExecDefault(ctx context.Context, opts ExecOptions) (*ExecResul
 	}
 	if opts.StdinB64 != nil {
 		if err := s.lib().requireExecStdinBytes(); err != nil {
+			return nil, err
+		}
+	}
+	if len(opts.Rlimits) > 0 {
+		if err := s.lib().requireExecRlimits(); err != nil {
 			return nil, err
 		}
 	}
@@ -3849,6 +3883,11 @@ func (s *Sandbox) ExecStream(ctx context.Context, cmd string, opts ExecOptions) 
 			return nil, err
 		}
 	}
+	if len(opts.Rlimits) > 0 {
+		if err := s.lib().requireExecRlimits(); err != nil {
+			return nil, err
+		}
+	}
 	optsJSON, err := json.Marshal(opts)
 	if err != nil {
 		return nil, fmt.Errorf("marshal exec opts: %w", err)
@@ -3880,6 +3919,11 @@ func (s *Sandbox) ExecDefaultStream(ctx context.Context, opts ExecOptions) (*Exe
 	}
 	if opts.StdinB64 != nil {
 		if err := s.lib().requireExecStdinBytes(); err != nil {
+			return nil, err
+		}
+	}
+	if len(opts.Rlimits) > 0 {
+		if err := s.lib().requireExecRlimits(); err != nil {
 			return nil, err
 		}
 	}

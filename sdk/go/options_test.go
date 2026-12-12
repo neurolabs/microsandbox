@@ -1245,3 +1245,40 @@ func TestWithAttachRlimitsCopiesAndValidates(t *testing.T) {
 		t.Fatalf("err = %v, want ErrInvalidConfig", err)
 	}
 }
+
+func TestWithExecRlimitsCopiesReplacesAndClears(t *testing.T) {
+	input := []Rlimit{{Resource: RlimitNofile, Soft: 64, Hard: 128}}
+	config := ExecConfig{}
+	WithExecRlimits(input...)(&config)
+
+	input[0].Soft = 1
+	if len(config.Rlimits) != 1 || config.Rlimits[0].Soft != 64 {
+		t.Fatalf("input was not copied: %#v", config.Rlimits)
+	}
+
+	WithExecRlimits(Rlimit{Resource: RlimitNproc, Soft: 8, Hard: 16})(&config)
+	if len(config.Rlimits) != 1 || config.Rlimits[0].Resource != RlimitNproc {
+		t.Fatalf("limits were not replaced: %#v", config.Rlimits)
+	}
+
+	WithExecRlimits()(&config)
+	if config.Rlimits != nil {
+		t.Fatalf("empty option did not clear: %#v", config.Rlimits)
+	}
+}
+
+func TestFFIRlimitsNormalizesMixedCase(t *testing.T) {
+	got := ffiRlimits([]Rlimit{{Resource: "Nofile", Soft: 1, Hard: 2}})
+	if len(got) != 1 || got[0].Resource != "nofile" {
+		t.Fatalf("ffiRlimits = %#v, want lowercase nofile", got)
+	}
+}
+
+func TestAttachRlimitsMixedCaseNormalizeInWire(t *testing.T) {
+	config := AttachConfig{}
+	WithAttachRlimits(Rlimit{Resource: "Nofile", Soft: 64, Hard: 128})(&config)
+	wire := ffiRlimits(config.Rlimits)
+	if len(wire) != 1 || wire[0].Resource != "nofile" || wire[0].Soft != 64 {
+		t.Fatalf("attach wire = %#v", wire)
+	}
+}

@@ -1148,7 +1148,7 @@ func ffiRlimits(limits []Rlimit) []ffi.Rlimit {
 	out := make([]ffi.Rlimit, 0, len(limits))
 	for _, limit := range limits {
 		out = append(out, ffi.Rlimit{
-			Resource: string(limit.Resource),
+			Resource: strings.ToLower(string(limit.Resource)),
 			Soft:     limit.Soft,
 			Hard:     limit.Hard,
 		})

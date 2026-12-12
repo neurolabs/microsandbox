@@ -881,6 +881,35 @@ Add per-command environment variables. Called repeatedly, maps merge; later keys
   </div>
 </div>
 
+#### <span className="msb-hn">WithExecRlimits()</span>
+
+```go
+func WithExecRlimits(limits ...Rlimit) ExecOption
+```
+
+<Accordion title="Example">
+
+```go
+out, err := sb.Exec(ctx, "sh", []string{"-c", "ulimit -n"},
+    m.WithExecRlimits(m.Rlimit{Resource: m.RlimitNofile, Soft: 128, Hard: 128}),
+)
+```
+
+</Accordion>
+
+Set per-command resource limits. The slice is copied, and each call replaces the previous exec limits; calling it with no arguments clears them. Limits apply to `Exec`, `ExecDefault`, `Shell`, and every streaming variant, including the collected fast path.
+
+Unknown resources and `Soft > Hard` return `ErrInvalidConfig` before dispatch. Duplicate resources are applied in order, with the last entry winning. `ExecDetached` maps this option onto the existing job-limit path and does not require the exec capability marker. Combining it with `WithJobResourceLimits` or `WithJobRlimits` returns `ErrInvalidConfig`, regardless of option order.
+
+<p className="msb-label">Parameters</p>
+
+<div className="msb-params">
+  <div className="msb-param">
+    <div className="msb-param-key"><code>limits</code><span className="msb-type">...Rlimit</span></div>
+    <div className="msb-param-desc">Per-command resource limits.</div>
+  </div>
+</div>
+
 ## Types
 
 ### ExecEvent
@@ -950,6 +979,7 @@ Configures a single [`Exec`](#sb-exec) or [`ExecStream`](#sb-execstream) call. M
 | `TTY` | `bool` | Allocate a pseudo-terminal; default `false` |
 | `User` | `string` | Guest user (UID or name) |
 | `Env` | `map[string]string` | Per-command environment variables |
+| `Rlimits` | [`[]Rlimit`](#rlimit) | Per-command resource limits |
 
 ### ExecOption
 
@@ -963,7 +993,7 @@ A functional option that mutates an [`ExecConfig`](#execconfig). Construct them 
 
 ### Rlimit
 
-<p className="msb-backref">Accepted by <a href="#withjobresourcelimits">WithJobResourceLimits()</a> · <a href="/sdk/go/sandbox#withattachrlimits">WithAttachRlimits()</a></p>
+<p className="msb-backref">Accepted by <a href="#withjobresourcelimits">WithJobResourceLimits()</a> · <a href="#withexecrlimits">WithExecRlimits()</a> · <a href="/sdk/go/sandbox#withattachrlimits">WithAttachRlimits()</a></p>
 
 ```go
 type Rlimit struct {

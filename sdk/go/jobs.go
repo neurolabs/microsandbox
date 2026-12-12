@@ -315,27 +315,34 @@ func newJob(ctx context.Context, library *ffi.Library, sandbox uint64, request m
 	return j, nil
 }
 
-// ExecDetached confirms guest startup, then returns a durable job ID. The sandbox must be running.
-// SDK input defaults to retained pipes; timeout remains enforced after this call returns.
-func (s *Sandbox) ExecDetached(ctx context.Context, cmd string, args []string, opts ...JobExecOption) (*Job, error) {
-	cfg := jobExecConfig{ExecConfig: ExecConfig{StdinPipe: true}}
-	for _, opt := range opts {
-		opt.applyJob(&cfg)
-	}
+// buildJobStartOptions validates the detached configuration and builds the
+// start-request options. The caller applies all JobExecOptions first so the
+// two rlimit sources can be compared independently of option order.
+func buildJobStartOptions(cmd string, args []string, cfg *jobExecConfig) (map[string]any, error) {
 	if cfg.Timeout < 0 {
 		return nil, fmt.Errorf("job timeout must be positive")
 	}
-	if err := applyJobStdinBytes(&cfg); err != nil {
+	if err := applyJobStdinBytes(cfg); err != nil {
 		return nil, err
 	}
-	if err := validateRlimits(cfg.limits); err != nil {
+	if cfg.ExecConfig.Rlimits != nil && cfg.limits != nil {
+		return nil, &Error{
+			Kind:    ErrInvalidConfig,
+			Message: "exec rlimits and job resource limits are mutually exclusive",
+		}
+	}
+	limits := cfg.limits
+	if limits == nil {
+		limits = cfg.ExecConfig.Rlimits
+	}
+	if err := validateRlimits(limits); err != nil {
 		return nil, err
 	}
-	options := map[string]any{"cmd": cmd, "args": args, "tty": cfg.TTY, "no_stdin": !cfg.StdinPipe, "rlimits": jobRlimitsJSON(cfg.limits)}
+	options := map[string]any{"cmd": cmd, "args": args, "tty": cfg.TTY, "no_stdin": !cfg.StdinPipe, "rlimits": jobRlimitsJSON(limits)}
 	if args == nil {
 		options["args"] = []string{}
 	}
-	if cfg.limits == nil {
+	if limits == nil {
 		delete(options, "rlimits")
 	}
 	if cfg.Cwd != "" {
@@ -352,6 +359,20 @@ func (s *Sandbox) ExecDetached(ctx context.Context, cmd string, args []string, o
 	}
 	if cfg.input != nil {
 		options["input_base64"] = base64.StdEncoding.EncodeToString(*cfg.input)
+	}
+	return options, nil
+}
+
+// ExecDetached confirms guest startup, then returns a durable job ID. The sandbox must be running.
+// SDK input defaults to retained pipes; timeout remains enforced after this call returns.
+func (s *Sandbox) ExecDetached(ctx context.Context, cmd string, args []string, opts ...JobExecOption) (*Job, error) {
+	cfg := jobExecConfig{ExecConfig: ExecConfig{StdinPipe: true}}
+	for _, opt := range opts {
+		opt.applyJob(&cfg)
+	}
+	options, err := buildJobStartOptions(cmd, args, &cfg)
+	if err != nil {
+		return nil, err
 	}
 	return newJob(ctx, s.inner.Library(), s.inner.Handle(), map[string]any{"op": "start", "options": options})
 }

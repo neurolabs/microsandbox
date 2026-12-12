@@ -91,6 +91,11 @@ bool msb_supports_metrics_sample_options(void);
  */
 bool msb_supports_attach_rlimits(void);
 
+/**
+ * Capability marker for per-exec resource limits in the Go bindings.
+ */
+bool msb_supports_exec_rlimits(void);
+
 char *msb_sandbox_lookup(uint64_t cancel_id,
                          const char *name,
                          unsigned char *buf,

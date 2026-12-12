@@ -70,12 +70,16 @@ func execOptionsToFFI(config ExecConfig) (ffi.ExecOptions, error) {
 			Message: "stdin pipe and fixed stdin bytes are mutually exclusive",
 		}
 	}
+	if err := validateRlimits(config.Rlimits); err != nil {
+		return ffi.ExecOptions{}, err
+	}
 	opts := ffi.ExecOptions{
 		Cwd:       config.Cwd,
 		StdinPipe: config.StdinPipe,
 		TTY:       config.TTY,
 		User:      config.User,
 		Env:       config.Env,
+		Rlimits:   ffiRlimits(config.Rlimits),
 	}
 	if config.Timeout > 0 {
 		opts.TimeoutSecs = timeoutSecsCeil(config.Timeout)
@@ -146,6 +150,11 @@ func (s *Sandbox) Shell(ctx context.Context, command string, opts ...ExecOption)
 	}
 	if ffiOpts.StdinB64 != nil {
 		if err := s.inner.RequireExecStdinBytes(); err != nil {
+			return nil, wrapFFI(err)
+		}
+	}
+	if len(ffiOpts.Rlimits) > 0 {
+		if err := s.inner.RequireExecRlimits(); err != nil {
 			return nil, wrapFFI(err)
 		}
 	}
@@ -355,6 +364,11 @@ func (s *Sandbox) ShellStream(ctx context.Context, command string, opts ...ExecO
 	}
 	if ffiOpts.StdinB64 != nil {
 		if err := s.inner.RequireExecStdinBytes(); err != nil {
+			return nil, wrapFFI(err)
+		}
+	}
+	if len(ffiOpts.Rlimits) > 0 {
+		if err := s.inner.RequireExecRlimits(); err != nil {
 			return nil, wrapFFI(err)
 		}
 	}
