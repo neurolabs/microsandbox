@@ -1234,7 +1234,7 @@ func TestMetricsSamplingOptionsPersist(t *testing.T) {
 	ctx := integrationCtx(t)
 
 	t.Run("interval", func(t *testing.T) {
-		name := "go-sdk-metrics-interval-" + t.Name()
+		name := "go-sdk-metrics-interval-" + strings.ReplaceAll(t.Name(), "/", "-")
 		sb, err := createSandbox(t, ctx, name,
 			microsandbox.WithImage(goIntegrationImage),
 			microsandbox.WithMetricsSampleInterval(2*time.Second),
@@ -1257,7 +1257,7 @@ func TestMetricsSamplingOptionsPersist(t *testing.T) {
 	})
 
 	t.Run("disable", func(t *testing.T) {
-		name := "go-sdk-metrics-disable-" + t.Name()
+		name := "go-sdk-metrics-disable-" + strings.ReplaceAll(t.Name(), "/", "-")
 		sb, err := createSandbox(t, ctx, name,
 			microsandbox.WithImage(goIntegrationImage),
 			microsandbox.WithDisableMetricsSample(),

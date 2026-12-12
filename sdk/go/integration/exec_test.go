@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -576,6 +577,12 @@ func TestExecStreamStdinBytes(t *testing.T) {
 func TestAttachRlimits(t *testing.T) {
 	sb := sharedTestSandbox(t)
 	ctx := integrationCtx(t)
+
+	// Attach drives a local PTY; it needs a controlling terminal that a plain
+	// `go test` process does not have. Opt in from an interactive shell.
+	if os.Getenv("MSB_TEST_ATTACH_TTY") != "1" {
+		t.Skip("attach requires a controlling terminal; set MSB_TEST_ATTACH_TTY=1")
+	}
 
 	code, err := sb.AttachWith(ctx, "sh", []string{"-c", "ulimit -n > /tmp/msb-rlimit"},
 		microsandbox.WithAttachRlimits(microsandbox.Rlimit{
