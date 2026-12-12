@@ -38,6 +38,7 @@
 mod context;
 mod creation_progress;
 mod exec_adapter;
+mod exec_options;
 mod execution_result;
 mod ffi_error;
 mod jobs;
@@ -89,6 +90,11 @@ use tokio::io::AsyncWriteExt;
 use tokio::runtime::Runtime;
 use tokio_stream::StreamExt as _;
 use tokio_util::sync::CancellationToken;
+
+use crate::{
+    exec_options::{ExecOpts, configure_exec_options, decode_exec_stdin},
+    rlimit::decode_go_rlimits,
+};
 
 // ---------------------------------------------------------------------------
 // Runtime singleton
@@ -4854,80 +4860,6 @@ pub unsafe extern "C" fn msb_sftp_close(
 // Output: {"stdout":"...","stderr":"...","exit_code":<int|null>}
 // ---------------------------------------------------------------------------
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ExecOpts {
-    args: Option<Vec<String>>,
-    cwd: Option<String>,
-    timeout_secs: Option<u64>,
-    stdin_pipe: Option<bool>,
-    tty: Option<bool>,
-    user: Option<String>,
-    stdin_b64: Option<String>,
-    #[serde(default)]
-    rlimits: Vec<crate::rlimit::GoRlimit>,
-    #[serde(default)]
-    env: HashMap<String, String>,
-}
-
-/// Decode the Go wire rlimit shape into core exec limits.
-fn decode_go_rlimits(limits: Vec<crate::rlimit::GoRlimit>) -> Result<Vec<Rlimit>, FfiError> {
-    limits.into_iter().map(Rlimit::try_from).collect()
-}
-
-/// Apply the shared exec option fields and resource limits to a builder.
-fn configure_exec_options(
-    mut builder: microsandbox::sandbox::exec::ExecOptionsBuilder,
-    opts: ExecOpts,
-    stdin_bytes: Option<Vec<u8>>,
-    rlimits: Vec<Rlimit>,
-) -> microsandbox::sandbox::exec::ExecOptionsBuilder {
-    if let Some(args) = opts.args {
-        builder = builder.args(args);
-    }
-    if opts.stdin_pipe.unwrap_or(false) {
-        builder = builder.stdin_pipe();
-    }
-    if let Some(bytes) = stdin_bytes {
-        builder = builder.stdin_bytes(bytes);
-    }
-    if let Some(cwd) = opts.cwd {
-        builder = builder.cwd(cwd);
-    }
-    if let Some(tty) = opts.tty {
-        builder = builder.tty(tty);
-    }
-    if let Some(secs) = opts.timeout_secs {
-        builder = builder.timeout(Duration::from_secs(secs));
-    }
-    if let Some(user) = opts.user {
-        builder = builder.user(user);
-    }
-    for (key, value) in opts.env {
-        builder = builder.env(key, value);
-    }
-    for limit in rlimits {
-        builder = builder.rlimit_range(limit.resource, limit.soft, limit.hard);
-    }
-    builder
-}
-
-/// Decode fixed stdin bytes and reject a conflicting pipe request.
-fn decode_exec_stdin(opts: &ExecOpts) -> Result<Option<Vec<u8>>, FfiError> {
-    if opts.stdin_pipe == Some(true) && opts.stdin_b64.is_some() {
-        return Err(FfiError::invalid_argument(
-            "stdin pipe and fixed stdin bytes are mutually exclusive",
-        ));
-    }
-    let Some(encoded) = &opts.stdin_b64 else {
-        return Ok(None);
-    };
-    base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map(Some)
-        .map_err(|error| FfiError::invalid_argument(format!("invalid stdin base64: {error}")))
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn msb_sandbox_exec(
     cancel_id: u64,
@@ -8602,13 +8534,6 @@ mod tests {
     }
 
     #[test]
-    fn exec_opts_parses_tty() {
-        let opts: ExecOpts = serde_json::from_str(r#"{"tty":true}"#).unwrap();
-
-        assert_eq!(opts.tty, Some(true));
-    }
-
-    #[test]
     fn sandbox_create_opts_distinguishes_absent_oci_upper_size() {
         let opts: SandboxCreateOpts = serde_json::from_str(r#"{"image":"python:3.12"}"#).unwrap();
 
@@ -8885,26 +8810,6 @@ mod tests {
     }
 
     #[test]
-    fn exec_opts_decodes_fixed_stdin_bytes() {
-        let opts: ExecOpts =
-            serde_json::from_str(r#"{"stdin_b64":"aGVsbG8="}"#).expect("decode exec opts");
-        let decoded = decode_exec_stdin(&opts).unwrap_or_else(|error| panic!("{}", error.message));
-        assert_eq!(decoded, Some(b"hello".to_vec()));
-    }
-
-    #[test]
-    fn exec_opts_rejects_pipe_and_fixed_stdin_bytes() {
-        let opts: ExecOpts = serde_json::from_str(r#"{"stdin_pipe":true,"stdin_b64":"aGVsbG8="}"#)
-            .expect("decode exec opts");
-        assert!(decode_exec_stdin(&opts).is_err());
-    }
-
-    #[test]
-    fn exec_opts_rejects_unknown_fields() {
-        assert!(serde_json::from_str::<ExecOpts>(r#"{"unknown_option":true}"#).is_err());
-    }
-
-    #[test]
     fn sandbox_create_opts_parses_metrics_sampling() {
         let opts: SandboxCreateOpts = serde_json::from_str(
             r#"{"metrics_sample_interval_ms":2000,"disable_metrics_sample":true}"#,
@@ -8927,41 +8832,6 @@ mod tests {
     #[test]
     fn attach_opts_rejects_unknown_fields() {
         assert!(serde_json::from_str::<AttachOpts>(r#"{"unknown_option":true}"#).is_err());
-    }
-
-    #[test]
-    fn exec_opts_decodes_lowercase_rlimits() {
-        let opts: ExecOpts =
-            serde_json::from_str(r#"{"rlimits":[{"resource":"nofile","soft":64,"hard":128}]}"#)
-                .expect("decode exec opts");
-        assert_eq!(opts.rlimits.len(), 1);
-        assert_eq!(opts.rlimits[0].resource, "nofile");
-    }
-
-    #[test]
-    fn configure_exec_options_applies_rlimits() {
-        use microsandbox::sandbox::exec::{ExecOptionsBuilder, RlimitResource};
-
-        let mut opts: ExecOpts =
-            serde_json::from_str(r#"{"rlimits":[{"resource":"nofile","soft":64,"hard":128}]}"#)
-                .expect("decode exec opts");
-        let rlimits = decode_go_rlimits(std::mem::take(&mut opts.rlimits))
-            .unwrap_or_else(|error| panic!("{}", error.message));
-        let built = configure_exec_options(ExecOptionsBuilder::default(), opts, None, rlimits)
-            .build()
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(built.rlimits.len(), 1);
-        assert_eq!(built.rlimits[0].resource, RlimitResource::Nofile);
-        assert_eq!(built.rlimits[0].soft, 64);
-        assert_eq!(built.rlimits[0].hard, 128);
-    }
-
-    #[test]
-    fn exec_opts_rejects_unknown_rlimit_resource() {
-        let opts: ExecOpts =
-            serde_json::from_str(r#"{"rlimits":[{"resource":"bogus","soft":1,"hard":2}]}"#)
-                .expect("decode exec opts");
-        assert!(decode_go_rlimits(opts.rlimits).is_err());
     }
 
     #[test]
