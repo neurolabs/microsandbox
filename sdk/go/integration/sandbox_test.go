@@ -1279,3 +1279,174 @@ func TestMetricsSamplingOptionsPersist(t *testing.T) {
 		}
 	})
 }
+
+func TestSandboxRlimitsReachGuestAndInspection(t *testing.T) {
+	ctx := integrationCtx(t)
+	name := "go-sdk-sandbox-rlimit-" + strings.ReplaceAll(t.Name(), "/", "-")
+
+	sb, err := createSandbox(t, ctx, name,
+		microsandbox.WithImage(goIntegrationImage),
+		microsandbox.WithSandboxRlimits(
+			microsandbox.Rlimit{Resource: microsandbox.RlimitCore, Soft: 0, Hard: 0},
+			microsandbox.Rlimit{Resource: microsandbox.RlimitNofile, Soft: 4096, Hard: 4096},
+		),
+	)
+	if err != nil {
+		t.Fatalf("CreateSandbox: %v", err)
+	}
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = sb.Stop(stopCtx)
+		_ = sb.Close()
+	})
+
+	out, err := sb.Exec(ctx, "sh", []string{"-c", "ulimit -c"})
+	if err != nil {
+		t.Fatalf("Exec ulimit -c: %v", err)
+	}
+	if strings.TrimSpace(out.Stdout()) != "0" {
+		t.Fatalf("ulimit -c = %q, want 0", strings.TrimSpace(out.Stdout()))
+	}
+
+	config, err := sb.Config(ctx)
+	if err != nil {
+		t.Fatalf("Config: %v", err)
+	}
+	limits, err := config.Spec.RlimitValues()
+	if err != nil {
+		t.Fatalf("RlimitValues: %v", err)
+	}
+	if len(limits) != 2 {
+		t.Fatalf("persisted rlimits = %#v, want 2", limits)
+	}
+
+	override, err := sb.Exec(ctx, "sh", []string{"-c", "ulimit -n"},
+		microsandbox.WithExecRlimits(microsandbox.Rlimit{
+			Resource: microsandbox.RlimitNofile, Soft: 1024, Hard: 1024,
+		}))
+	if err != nil {
+		t.Fatalf("Exec override: %v", err)
+	}
+	if strings.TrimSpace(override.Stdout()) != "1024" {
+		t.Fatalf("override ulimit -n = %q, want 1024", strings.TrimSpace(override.Stdout()))
+	}
+}
+
+func TestSandboxRlimitsProgressAndReplace(t *testing.T) {
+	ctx := integrationCtx(t)
+	name := "go-sdk-sandbox-rlimit-progress-" + strings.ReplaceAll(t.Name(), "/", "-")
+	limits := microsandbox.WithSandboxRlimits(
+		microsandbox.Rlimit{Resource: microsandbox.RlimitCore, Soft: 0, Hard: 0},
+	)
+
+	events, results := microsandbox.CreateSandboxWithProgress(ctx, name,
+		microsandbox.WithImage(goIntegrationImage), limits)
+	for range events {
+	}
+	result := <-results
+	if result.Err != nil {
+		t.Fatalf("CreateSandboxWithProgress: %v", result.Err)
+	}
+	sb := result.Sandbox
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = sb.Stop(stopCtx)
+		_ = sb.Close()
+	})
+
+	config, err := sb.Config(ctx)
+	if err != nil {
+		t.Fatalf("Config: %v", err)
+	}
+	if _, err := config.Spec.RlimitValues(); err != nil {
+		t.Fatalf("RlimitValues: %v", err)
+	}
+
+	replacement, err := createSandbox(t, ctx, name,
+		microsandbox.WithImage(goIntegrationImage),
+		microsandbox.WithReplace(),
+		microsandbox.WithSandboxRlimits(
+			microsandbox.Rlimit{Resource: microsandbox.RlimitNofile, Soft: 4096, Hard: 4096},
+		),
+	)
+	if err != nil {
+		t.Fatalf("replace CreateSandbox: %v", err)
+	}
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = replacement.Stop(stopCtx)
+		_ = replacement.Close()
+	})
+
+	replacementConfig, err := replacement.Config(ctx)
+	if err != nil {
+		t.Fatalf("replacement Config: %v", err)
+	}
+	replacementLimits, err := replacementConfig.Spec.RlimitValues()
+	if err != nil {
+		t.Fatalf("replacement RlimitValues: %v", err)
+	}
+	if len(replacementLimits) != 1 || replacementLimits[0].Resource != microsandbox.RlimitNofile {
+		t.Fatalf("replacement limits = %#v", replacementLimits)
+	}
+}
+
+func TestSandboxRlimitsConnectOrCreateRejected(t *testing.T) {
+	ctx := integrationCtx(t)
+	name := "go-sdk-sandbox-rlimit-connect-" + strings.ReplaceAll(t.Name(), "/", "-")
+	limits := microsandbox.WithSandboxRlimits(
+		microsandbox.Rlimit{Resource: microsandbox.RlimitCore, Soft: 0, Hard: 0},
+	)
+
+	if _, err := microsandbox.ConnectOrCreateSandbox(ctx, name, microsandbox.WithImage(goIntegrationImage), limits); !microsandbox.IsKind(err, microsandbox.ErrInvalidConfig) {
+		t.Fatalf("absent ConnectOrCreate err = %v, want ErrInvalidConfig", err)
+	}
+
+	existing, err := createSandbox(t, ctx, name, microsandbox.WithImage(goIntegrationImage))
+	if err != nil {
+		t.Fatalf("CreateSandbox: %v", err)
+	}
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = existing.Stop(stopCtx)
+		_ = existing.Close()
+	})
+
+	if _, err := microsandbox.ConnectOrCreateSandbox(ctx, name, microsandbox.WithImage(goIntegrationImage), limits); !microsandbox.IsKind(err, microsandbox.ErrInvalidConfig) {
+		t.Fatalf("present ConnectOrCreate err = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestSandboxRlimitsRejectDuplicateResources(t *testing.T) {
+	ctx := integrationCtx(t)
+	name := "go-sdk-sandbox-rlimit-duplicate-" + strings.ReplaceAll(t.Name(), "/", "-")
+
+	sb, err := createSandbox(t, ctx, name,
+		microsandbox.WithImage(goIntegrationImage),
+		microsandbox.WithSandboxRlimits(
+			microsandbox.Rlimit{Resource: microsandbox.RlimitNofile, Soft: 4096, Hard: 4096},
+			microsandbox.Rlimit{Resource: microsandbox.RlimitNofile, Soft: 2048, Hard: 2048},
+		),
+	)
+	if err == nil {
+		t.Cleanup(func() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_ = sb.Stop(stopCtx)
+			_ = sb.Close()
+		})
+		t.Fatal("duplicate sandbox rlimits unexpectedly created a sandbox")
+	}
+
+	if handle, getErr := microsandbox.GetSandbox(ctx, name); getErr == nil {
+		status, statusErr := handle.Status(ctx)
+		_ = handle.Close()
+		if statusErr == nil && status == microsandbox.SandboxStatusRunning {
+			t.Fatal("duplicate rlimit failure left a running sandbox")
+		}
+	}
+}

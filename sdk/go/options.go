@@ -64,8 +64,11 @@ type SandboxConfig struct {
 	MetricsSampleInterval *time.Duration
 	// DisableMetricsSample force-disables sampling.
 	DisableMetricsSample bool
-	RegistryAuth         *RegistryAuth
-	registryAnonymous    bool
+	// Rlimits apply to every process in the sandbox, including agentd PID 1,
+	// and are persisted with the sandbox configuration.
+	Rlimits           []Rlimit
+	RegistryAuth      *RegistryAuth
+	registryAnonymous bool
 	// RegistryInsecure pulls the image over plain HTTP instead of HTTPS.
 	RegistryInsecure bool
 	// RegistryCACerts holds PEM-encoded CA root certificates trusted when
@@ -126,6 +129,7 @@ type persistedSandboxConfig struct {
 	CPUPlacement      CPUPlacement         `json:"cpu_placement"`
 	PlacementProfile  string               `json:"placement_profile"`
 	Resources         *persistedResources  `json:"resources"`
+	Rlimits           []persistedRlimit    `json:"rlimits"`
 	Runtime           *persistedRuntime    `json:"runtime"`
 	Workdir           string               `json:"workdir"`
 	Shell             string               `json:"shell"`
@@ -172,6 +176,12 @@ type persistedRuntime struct {
 	Hostname   string            `json:"hostname"`
 	User       string            `json:"user"`
 	LogLevel   LogLevel          `json:"log_level"`
+}
+
+type persistedRlimit struct {
+	Resource string `json:"resource"`
+	Soft     uint64 `json:"soft"`
+	Hard     uint64 `json:"hard"`
 }
 
 type persistedLifecycle struct {
@@ -239,6 +249,7 @@ func (c *SandboxConfig) UnmarshalJSON(data []byte) error {
 		PlacementProfile:  raw.placementProfile(),
 		THP:               raw.thp(),
 		NestedVirt:        raw.nestedVirt(),
+		Rlimits:           decodePersistedRlimits(raw.Rlimits),
 		Workdir:           runtime.Workdir,
 		Shell:             runtime.Shell,
 		SecurityProfile:   raw.SecurityProfile,
@@ -260,6 +271,21 @@ func (c *SandboxConfig) UnmarshalJSON(data []byte) error {
 		IdleTimeout:       time.Duration(raw.lifecycleIdleTimeoutSecs()) * time.Second,
 	}
 	return nil
+}
+
+func decodePersistedRlimits(raw []persistedRlimit) []Rlimit {
+	if len(raw) == 0 {
+		return nil
+	}
+	limits := make([]Rlimit, 0, len(raw))
+	for _, entry := range raw {
+		resource, ok := normalizeRlimitResource(entry.Resource)
+		if !ok {
+			resource = RlimitResource(entry.Resource)
+		}
+		limits = append(limits, Rlimit{Resource: resource, Soft: entry.Soft, Hard: entry.Hard})
+	}
+	return limits
 }
 
 func (c persistedSandboxConfig) cpus() uint8 {
@@ -940,6 +966,13 @@ func WithDisableMetricsSample() SandboxOption {
 		o.DisableMetricsSample = true
 		o.MetricsSampleInterval = nil
 	}
+}
+
+// WithSandboxRlimits sets sandbox-wide resource limits. The slice is copied and
+// replaces any previously configured limits.
+func WithSandboxRlimits(limits ...Rlimit) SandboxOption {
+	copy := append([]Rlimit(nil), limits...)
+	return func(o *SandboxConfig) { o.Rlimits = copy }
 }
 
 // WithRegistryAuth sets credentials for pulling private OCI images.

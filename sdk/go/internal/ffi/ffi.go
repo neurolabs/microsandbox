@@ -1266,6 +1266,9 @@ bool provider_has_attach_rlimits(msb_library *library) {
 bool provider_has_exec_rlimits(msb_library *library) {
     return library->handle && dlsym(library->handle, "msb_supports_exec_rlimits") != NULL;
 }
+bool provider_has_sandbox_rlimits(msb_library *library) {
+    return library->handle && dlsym(library->handle, "msb_supports_sandbox_rlimits") != NULL;
+}
 char *provider_call_execution_result(msb_library *library, uint64_t cancel, uint64_t handle, const char *op, const char *command, const char *options, uint8_t **output, size_t *len) {
     return library->ptr_msb_execution_result(cancel, handle, op, command, options, output, len);
 }
@@ -2200,6 +2203,7 @@ type CreateOptions struct {
 	IdleTimeoutSecs         uint64               `json:"idle_timeout_secs,omitempty"`
 	MetricsSampleIntervalMs *uint64              `json:"metrics_sample_interval_ms,omitempty"`
 	DisableMetricsSample    bool                 `json:"disable_metrics_sample,omitempty"`
+	Rlimits                 []Rlimit             `json:"rlimits,omitempty"`
 	RegistryAuth            *RegistryAuthOptions `json:"registry_auth,omitempty"`
 	// RegistryAnonymous pulls without credentials. Mutually exclusive with
 	// RegistryAuth; libraries that predate it reject the request.
@@ -5719,9 +5723,40 @@ func (library *Library) requireMetricsSampleOptions() error {
 	return nil
 }
 
+func (library *Library) requireSandboxRlimits() error {
+	if !bool(C.provider_has_sandbox_rlimits(library.table)) {
+		return &Error{
+			Kind:    KindUnsupportedOperation,
+			Message: "sandbox-wide resource limits require an updated microsandbox native library",
+		}
+	}
+	return nil
+}
+
+// RequireSandboxRlimits refuses sandbox-wide limits on a native library that
+// predates the capability marker. Creation-progress helpers probe it before
+// opening a progress handle.
+func (library *Library) RequireSandboxRlimits() error {
+	if err := library.ensureLoaded(); err != nil {
+		return err
+	}
+	return library.requireSandboxRlimits()
+}
+
 func (library *Library) createSandbox(ctx context.Context, name string, opts CreateOptions, connectOrCreate bool) (*Sandbox, error) {
 	if err := library.ensureLoaded(); err != nil {
 		return nil, err
+	}
+	if connectOrCreate && len(opts.Rlimits) > 0 {
+		return nil, &Error{
+			Kind:    KindInvalidConfig,
+			Message: "sandbox-wide rlimits cannot be used with connect-or-create; use CreateSandbox or inspect and re-create",
+		}
+	}
+	if len(opts.Rlimits) > 0 {
+		if err := library.requireSandboxRlimits(); err != nil {
+			return nil, err
+		}
 	}
 	if opts.MetricsSampleIntervalMs != nil || opts.DisableMetricsSample {
 		if err := library.requireMetricsSampleOptions(); err != nil {

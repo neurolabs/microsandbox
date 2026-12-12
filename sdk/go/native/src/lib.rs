@@ -1107,6 +1107,9 @@ struct SandboxCreateOpts {
     metrics_sample_interval_ms: Option<u64>,
     /// Force-disable per-sandbox metrics sampling.
     disable_metrics_sample: Option<bool>,
+    /// Sandbox-wide resource limits applied during agentd PID 1 startup.
+    #[serde(default)]
+    rlimits: Vec<crate::rlimit::GoRlimit>,
     /// Registry credentials for pulling private images.
     registry_auth: Option<RegistryAuthOpts>,
     /// Pull without credentials, skipping the OS keyring, the registry config
@@ -2461,8 +2464,9 @@ pub unsafe extern "C" fn msb_sandbox_create(
     run_c(cancel_id, buf, buf_len, || {
         let name = unsafe { cstr(name) }?;
         let opts_raw = unsafe { cstr(opts_json) }?;
-        let opts: SandboxCreateOpts = serde_json::from_str(&opts_raw)
+        let mut opts: SandboxCreateOpts = serde_json::from_str(&opts_raw)
             .map_err(|e| FfiError::invalid_argument(format!("invalid opts JSON: {e}")))?;
+        let rlimits = decode_go_rlimits(std::mem::take(&mut opts.rlimits))?;
 
         let context = match opts.context_handle {
             Some(handle) => context::get(handle)?,
@@ -2616,6 +2620,9 @@ pub unsafe extern "C" fn msb_sandbox_create(
             }
             if opts.disable_metrics_sample.unwrap_or(false) {
                 builder = builder.disable_metrics_sample();
+            }
+            for limit in rlimits {
+                builder = builder.rlimit_range(limit.resource, limit.soft, limit.hard);
             }
             // `registry` overwrites insecure and ca_certs wholesale, so all
             // three overrides have to be applied in one call.
@@ -2829,6 +2836,12 @@ pub extern "C" fn msb_supports_attach_rlimits() -> bool {
 /// Capability marker for per-exec resource limits in the Go bindings.
 #[unsafe(no_mangle)]
 pub extern "C" fn msb_supports_exec_rlimits() -> bool {
+    true
+}
+
+/// Capability marker for sandbox-wide resource limits in the Go bindings.
+#[unsafe(no_mangle)]
+pub extern "C" fn msb_supports_sandbox_rlimits() -> bool {
     true
 }
 
@@ -8948,6 +8961,28 @@ mod tests {
         let opts: ExecOpts =
             serde_json::from_str(r#"{"rlimits":[{"resource":"bogus","soft":1,"hard":2}]}"#)
                 .expect("decode exec opts");
+        assert!(decode_go_rlimits(opts.rlimits).is_err());
+    }
+
+    #[test]
+    fn sandbox_create_opts_decodes_lowercase_rlimits() {
+        let mut opts: SandboxCreateOpts = serde_json::from_str(
+            r#"{"image":"alpine","rlimits":[{"resource":"nofile","soft":4096,"hard":4096}]}"#,
+        )
+        .expect("decode create opts");
+        assert_eq!(opts.rlimits.len(), 1);
+        assert_eq!(opts.rlimits[0].resource, "nofile");
+        let limits = decode_go_rlimits(std::mem::take(&mut opts.rlimits))
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        assert_eq!(limits.len(), 1);
+        assert_eq!(limits[0].soft, 4096);
+    }
+
+    #[test]
+    fn sandbox_create_opts_rejects_unknown_rlimit_resource() {
+        let opts: SandboxCreateOpts =
+            serde_json::from_str(r#"{"rlimits":[{"resource":"bogus","soft":1,"hard":2}]}"#)
+                .expect("decode create opts");
         assert!(decode_go_rlimits(opts.rlimits).is_err());
     }
 }

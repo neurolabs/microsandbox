@@ -1282,3 +1282,24 @@ func TestAttachRlimitsMixedCaseNormalizeInWire(t *testing.T) {
 		t.Fatalf("attach wire = %#v", wire)
 	}
 }
+
+func TestWithSandboxRlimitsCopiesReplacesAndClears(t *testing.T) {
+	input := []Rlimit{{Resource: RlimitCore, Soft: 0, Hard: 0}}
+	config := SandboxConfig{}
+	WithSandboxRlimits(input...)(&config)
+
+	input[0].Hard = 1
+	if len(config.Rlimits) != 1 || config.Rlimits[0].Hard != 0 {
+		t.Fatalf("input was not copied: %#v", config.Rlimits)
+	}
+
+	WithSandboxRlimits(Rlimit{Resource: RlimitNofile, Soft: 4096, Hard: 4096})(&config)
+	if len(config.Rlimits) != 1 || config.Rlimits[0].Resource != RlimitNofile {
+		t.Fatalf("limits were not replaced: %#v", config.Rlimits)
+	}
+
+	WithSandboxRlimits()(&config)
+	if config.Rlimits != nil {
+		t.Fatalf("empty option did not clear: %#v", config.Rlimits)
+	}
+}

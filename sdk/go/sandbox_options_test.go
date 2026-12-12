@@ -1367,3 +1367,67 @@ func TestMetricsSamplingOptionsLastWins(t *testing.T) {
 		t.Fatalf("interval-last config invalid: %v", err)
 	}
 }
+
+func TestBuildFFICreateOptionsMapsSandboxRlimits(t *testing.T) {
+	got := marshalCreateOptions(t,
+		WithImage("alpine"),
+		WithSandboxRlimits(Rlimit{Resource: "Nofile", Soft: 4096, Hard: 4096}),
+	)
+	limits := mustField(t, got, "rlimits").([]any)
+	if len(limits) != 1 {
+		t.Fatalf("rlimits = %#v", limits)
+	}
+	entry := limits[0].(map[string]any)
+	if entry["resource"] != "nofile" || entry["soft"] != float64(4096) || entry["hard"] != float64(4096) {
+		t.Fatalf("entry = %#v", entry)
+	}
+}
+
+func TestPrepareSandboxCreateConfigRejectsInvalidRlimits(t *testing.T) {
+	config := SandboxConfig{Rlimits: []Rlimit{{Resource: RlimitNofile, Soft: 2, Hard: 1}}}
+	if err := prepareSandboxCreateConfig(&config); !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestSandboxConfigUnmarshalPersistedRlimits(t *testing.T) {
+	raw := []byte(`{
+		"name": "persisted",
+		"image": {"Oci": {"reference": "alpine"}},
+		"rlimits": [
+			{"resource": "Nofile", "soft": 4096, "hard": 4096},
+			{"resource": "FutureLimit", "soft": 1, "hard": 2}
+		]
+	}`)
+
+	var cfg SandboxConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(cfg.Rlimits) != 2 {
+		t.Fatalf("rlimits = %#v", cfg.Rlimits)
+	}
+	if cfg.Rlimits[0].Resource != RlimitNofile || cfg.Rlimits[0].Soft != 4096 {
+		t.Fatalf("known limit = %#v", cfg.Rlimits[0])
+	}
+	if cfg.Rlimits[1].Resource != RlimitResource("FutureLimit") {
+		t.Fatalf("unknown limit was not preserved: %#v", cfg.Rlimits[1])
+	}
+	if err := prepareSandboxCreateConfig(&cfg); !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("future resource err = %v, want ErrInvalidConfig at creation validation", err)
+	}
+}
+
+func TestConnectOrCreateRlimitsRejectedBeforeDispatch(t *testing.T) {
+	_, err := ConnectOrCreateSandbox(context.Background(), "rlimits",
+		WithSandboxRlimits(Rlimit{Resource: RlimitCore, Soft: 0, Hard: 0}))
+	if !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("ConnectOrCreateSandbox err = %v, want ErrInvalidConfig", err)
+	}
+
+	_, err = SandboxCtx(&LocalContext{}).ConnectOrCreate(context.Background(), "rlimits",
+		WithSandboxRlimits(Rlimit{Resource: RlimitCore, Soft: 0, Hard: 0}))
+	if !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("Sandboxes.ConnectOrCreate err = %v, want ErrInvalidConfig", err)
+	}
+}

@@ -109,6 +109,23 @@ func TestExecRlimitsRefuseOlderNativeLibraryBeforeDispatch(t *testing.T) {
 	}())
 }
 
+func TestSandboxRlimitsRefuseOlderNativeLibrary(t *testing.T) {
+	requireOlderSurfaceLibrary(t)
+	opts := CreateOptions{Rlimits: []Rlimit{{Resource: "nofile", Soft: 1, Hard: 2}}}
+	_, err := CreateSandbox(context.Background(), "rlimit-compat", opts)
+	expectUnsupported(t, err)
+}
+
+func TestSandboxRlimitsConnectOrCreateRejectedBeforeMarker(t *testing.T) {
+	requireOlderSurfaceLibrary(t)
+	opts := CreateOptions{Rlimits: []Rlimit{{Resource: "nofile", Soft: 1, Hard: 2}}}
+	_, err := ConnectOrCreateSandbox(context.Background(), "rlimit-compat", opts)
+	var nativeError *Error
+	if !errors.As(err, &nativeError) || nativeError.Kind != KindInvalidConfig {
+		t.Fatalf("err = %v, want KindInvalidConfig before the marker", err)
+	}
+}
+
 // The positive side: a current native library exposes all three markers.
 func TestSurfaceMarkersPresentInCurrentNativeLibrary(t *testing.T) {
 	path := os.Getenv("MSB_CURRENT_SURFACE_NATIVE")
@@ -130,5 +147,8 @@ func TestSurfaceMarkersPresentInCurrentNativeLibrary(t *testing.T) {
 	}
 	if err := library.requireExecRlimits(); err != nil {
 		t.Errorf("exec rlimit marker missing: %v", err)
+	}
+	if err := library.requireSandboxRlimits(); err != nil {
+		t.Errorf("sandbox rlimit marker missing: %v", err)
 	}
 }

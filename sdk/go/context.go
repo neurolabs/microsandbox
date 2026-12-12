@@ -146,6 +146,9 @@ func (s *Sandboxes) create(ctx context.Context, name string, connectOrCreate boo
 	for _, option := range options {
 		option(&config)
 	}
+	if err := validateConnectOrCreateRlimits(connectOrCreate, config.Rlimits); err != nil {
+		return nil, err
+	}
 	if err := prepareSandboxCreateConfig(&config); err != nil {
 		return nil, err
 	}

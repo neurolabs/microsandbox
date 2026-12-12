@@ -128,6 +128,9 @@ func createSandboxWithMode(ctx context.Context, name string, connectOrCreate boo
 	for _, apply := range opts {
 		apply(&config)
 	}
+	if err := validateConnectOrCreateRlimits(connectOrCreate, config.Rlimits); err != nil {
+		return nil, err
+	}
 	if err := prepareSandboxCreateConfig(&config); err != nil {
 		return nil, err
 	}
@@ -143,8 +146,24 @@ func createSandboxWithMode(ctx context.Context, name string, connectOrCreate boo
 
 }
 
+// validateConnectOrCreateRlimits rejects sandbox-wide limits when the connect
+// branch could ignore builder configuration. Callers that need limits must
+// create explicitly or inspect and re-create.
+func validateConnectOrCreateRlimits(connectOrCreate bool, limits []Rlimit) error {
+	if connectOrCreate && len(limits) > 0 {
+		return &Error{
+			Kind:    ErrInvalidConfig,
+			Message: "sandbox-wide rlimits cannot be used with connect-or-create; use CreateSandbox or inspect and re-create",
+		}
+	}
+	return nil
+}
+
 // prepareSandboxCreateConfig resolves host inputs and validates options before native creation.
 func prepareSandboxCreateConfig(config *SandboxConfig) error {
+	if err := validateRlimits(config.Rlimits); err != nil {
+		return err
+	}
 	if err := validateLifecycleLimits(&config.MaxDuration, &config.IdleTimeout); err != nil {
 		return err
 	}
@@ -228,6 +247,7 @@ func buildFFICreateOptions(o SandboxConfig) ffi.CreateOptions {
 		PullPolicy:        string(o.PullPolicy),
 		MaxDurationSecs:   uint64(o.MaxDuration / time.Second),
 		IdleTimeoutSecs:   uint64(o.IdleTimeout / time.Second),
+		Rlimits:           ffiRlimits(o.Rlimits),
 		Ports:             o.Ports,
 		PortsUDP:          o.PortsUDP,
 		PortBindings:      buildFFIPortBindings(o.PortBindings),

@@ -1820,6 +1820,40 @@ func WithDisableMetricsSample() SandboxOption
 
 Force-disable per-sandbox metrics sampling. Applying this option clears any earlier sampling interval, so the last metrics-sampling option wins. A direct `SandboxConfig` literal with both a positive `MetricsSampleInterval` and `DisableMetricsSample` is rejected with `ErrInvalidConfig`.
 
+#### <span className="msb-recv"></span><span className="msb-hn">WithSandboxRlimits()</span>
+
+```go
+func WithSandboxRlimits(limits ...Rlimit) SandboxOption
+```
+
+<Accordion title="Example">
+
+```go
+sb, err := m.CreateSandbox(ctx, "limited",
+    m.WithImage("alpine"),
+    m.WithSandboxRlimits(m.Rlimit{Resource: m.RlimitCore, Soft: 0, Hard: 0}),
+)
+```
+
+</Accordion>
+
+Set sandbox-wide resource limits. The slice is copied, each call replaces the previous limits, and calling it with no arguments clears them. Limits apply to every process in the sandbox, including agentd PID 1, before filesystem mounts and networking start. They are persisted with the sandbox and readable through [`RlimitValues`](#sandboxinspectionspec-rlimitvalues).
+
+These limits constrain the control plane, not only user workloads. Resource values that are too small can make the sandbox untrivable or kill agentd; take particular care with `cpu`, `nofile`, `nproc`, `as`, `data`, `stack`, and `fsize`. Go does not clamp or reject these resources.
+
+`ConnectOrCreateSandbox` and `Sandboxes.ConnectOrCreate` reject non-empty limits with `ErrInvalidConfig` before dispatch, because the existing-sandbox and concurrent-creator branches would ignore them. Use `CreateSandbox`, or inspect and re-create explicitly.
+
+Duplicate resources are not rejected by Go or the core builder. They fail later during agentd boot rather than running with ambiguous limits. With `WithReplace`, the old sandbox may already be removed before that failure, so do not rely on duplicate validation when replacing.
+
+<p className="msb-label">Parameters</p>
+
+<div className="msb-params">
+  <div className="msb-param">
+    <div className="msb-param-key"><code>limits</code><span className="msb-type">...Rlimit</span></div>
+    <div className="msb-param-desc">Sandbox-wide resource limits.</div>
+  </div>
+</div>
+
 #### <span className="msb-recv"></span><span className="msb-hn">WithRegistryAuth()</span>
 
 ```go
@@ -2873,6 +2907,7 @@ The full configuration of a sandbox. Most callers build a sandbox via `CreateSan
 | PullPolicy | [`PullPolicy`](#pullpolicy) | Image pull behavior |
 | MaxDuration | `time.Duration` | Maximum sandbox lifetime |
 | IdleTimeout | `time.Duration` | Idle timeout |
+| Rlimits | [`[]Rlimit`](/sdk/go/execution#rlimit) | Sandbox-wide resource limits, including agentd PID 1 |
 | RegistryAuth | [`*RegistryAuth`](#registryauth) | Private registry credentials |
 | Ports | `map[uint16]uint16` | Host to guest TCP port mappings |
 | PortsUDP | `map[uint16]uint16` | Host to guest UDP port mappings |
