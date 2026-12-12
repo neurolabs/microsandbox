@@ -2,6 +2,7 @@ package microsandbox
 
 import (
 	"context"
+	"encoding/base64"
 	"time"
 
 	"github.com/superradcompany/microsandbox/sdk/go/internal/ffi"
@@ -58,7 +59,40 @@ func collectedExecOptions(opts []ExecOption) (ffi.ExecOptions, error) {
 	if config.StdinPipe {
 		return ffi.ExecOptions{}, &Error{Kind: ErrInvalidConfig, Message: "collected execution cannot expose a stdin pipe; use a streaming execution method"}
 	}
-	return ffi.ExecOptions{Cwd: config.Cwd, TTY: config.TTY, User: config.User, Env: config.Env, TimeoutSecs: timeoutSecsCeil(config.Timeout)}, nil
+	return execOptionsToFFI(config)
+}
+
+// execOptionsToFFI translates public exec options into the FFI wire shape.
+func execOptionsToFFI(config ExecConfig) (ffi.ExecOptions, error) {
+	if config.StdinPipe && config.StdinBytes != nil {
+		return ffi.ExecOptions{}, &Error{
+			Kind:    ErrInvalidConfig,
+			Message: "stdin pipe and fixed stdin bytes are mutually exclusive",
+		}
+	}
+	opts := ffi.ExecOptions{
+		Cwd:       config.Cwd,
+		StdinPipe: config.StdinPipe,
+		TTY:       config.TTY,
+		User:      config.User,
+		Env:       config.Env,
+	}
+	if config.Timeout > 0 {
+		opts.TimeoutSecs = timeoutSecsCeil(config.Timeout)
+	}
+	if config.StdinBytes != nil {
+		encoded := base64.StdEncoding.EncodeToString(config.StdinBytes)
+		opts.StdinB64 = &encoded
+	}
+	return opts, nil
+}
+
+func streamExecOptions(opts []ExecOption) (ffi.ExecOptions, error) {
+	var config ExecConfig
+	for _, opt := range opts {
+		opt(&config)
+	}
+	return execOptionsToFFI(config)
 }
 
 // ExecDefault runs the sandbox's effective OCI entrypoint and CMD.
@@ -280,14 +314,11 @@ func (h *ExecHandle) Close() error {
 // This call is nonblocking, the handle returns immediately and the stream starts
 // in the background.
 func (s *Sandbox) ExecStream(ctx context.Context, cmd string, args []string, opts ...ExecOption) (*ExecHandle, error) {
-	o := ExecConfig{}
-	for _, opt := range opts {
-		opt(&o)
+	ffiOpts, err := streamExecOptions(opts)
+	if err != nil {
+		return nil, err
 	}
-	ffiOpts := ffi.ExecOptions{Args: args, Cwd: o.Cwd, StdinPipe: o.StdinPipe, TTY: o.TTY, User: o.User, Env: o.Env}
-	if o.Timeout > 0 {
-		ffiOpts.TimeoutSecs = timeoutSecsCeil(o.Timeout)
-	}
+	ffiOpts.Args = args
 	h, err := s.inner.ExecStream(ctx, cmd, ffiOpts)
 	if err != nil {
 		return nil, wrapFFI(err)
@@ -297,13 +328,9 @@ func (s *Sandbox) ExecStream(ctx context.Context, cmd string, args []string, opt
 
 // ExecDefaultStream starts a streaming exec of the effective OCI entrypoint and CMD.
 func (s *Sandbox) ExecDefaultStream(ctx context.Context, opts ...ExecOption) (*ExecHandle, error) {
-	o := ExecConfig{}
-	for _, opt := range opts {
-		opt(&o)
-	}
-	ffiOpts := ffi.ExecOptions{Cwd: o.Cwd, StdinPipe: o.StdinPipe, TTY: o.TTY, User: o.User, Env: o.Env}
-	if o.Timeout > 0 {
-		ffiOpts.TimeoutSecs = timeoutSecsCeil(o.Timeout)
+	ffiOpts, err := streamExecOptions(opts)
+	if err != nil {
+		return nil, err
 	}
 	handle, err := s.inner.ExecDefaultStream(ctx, ffiOpts)
 	if err != nil {

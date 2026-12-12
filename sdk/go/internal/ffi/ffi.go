@@ -1254,6 +1254,9 @@ char * provider_call_msb_sandbox_modify(msb_library *library, uint64_t cancel_id
 }
 char * call_msb_sandbox_modify(uint64_t cancel_id, uint64_t handle, const char *opts_json, uint8_t *buf, size_t buf_len) { return provider_call_msb_sandbox_modify(&default_library, cancel_id, handle, opts_json, buf, buf_len); }
 bool provider_has_execution_result(msb_library *library) { return library->ptr_msb_execution_result != NULL; }
+bool provider_has_exec_stdin_bytes(msb_library *library) {
+    return library->handle && dlsym(library->handle, "msb_supports_exec_stdin_bytes") != NULL;
+}
 char *provider_call_execution_result(msb_library *library, uint64_t cancel, uint64_t handle, const char *op, const char *command, const char *options, uint8_t **output, size_t *len) {
     return library->ptr_msb_execution_result(cancel, handle, op, command, options, output, len);
 }
@@ -3183,6 +3186,7 @@ type ExecOptions struct {
 	TTY         bool              `json:"tty,omitempty"`
 	User        string            `json:"user,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
+	StdinB64    *string           `json:"stdin_b64,omitempty"`
 }
 
 // ExecResult is the collected output of a completed command.
@@ -3216,9 +3220,24 @@ func (s *Sandbox) ShellPath(ctx context.Context) (string, error) {
 }
 
 // Exec runs cmd in the sandbox and collects its output.
+func (library *Library) requireExecStdinBytes() error {
+	if !bool(C.provider_has_exec_stdin_bytes(library.table)) {
+		return &Error{
+			Kind:    KindUnsupportedOperation,
+			Message: "fixed stdin bytes require an updated microsandbox native library",
+		}
+	}
+	return nil
+}
+
 func (s *Sandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (*ExecResult, error) {
 	if err := s.lib().ensureLoaded(); err != nil {
 		return nil, err
+	}
+	if opts.StdinB64 != nil {
+		if err := s.lib().requireExecStdinBytes(); err != nil {
+			return nil, err
+		}
 	}
 	if C.provider_has_execution_result(s.lib().table) {
 		return s.lib().executionResult(ctx, uint64(s.h()), "exec", cmd, opts)
@@ -3246,6 +3265,11 @@ func (s *Sandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (*Exec
 func (s *Sandbox) ExecDefault(ctx context.Context, opts ExecOptions) (*ExecResult, error) {
 	if err := s.lib().ensureLoaded(); err != nil {
 		return nil, err
+	}
+	if opts.StdinB64 != nil {
+		if err := s.lib().requireExecStdinBytes(); err != nil {
+			return nil, err
+		}
 	}
 	if C.provider_has_execution_result(s.lib().table) {
 		return s.lib().executionResult(ctx, uint64(s.h()), "default", "", opts)
@@ -3802,6 +3826,11 @@ func (s *Sandbox) ExecStream(ctx context.Context, cmd string, opts ExecOptions) 
 	if err := s.lib().ensureLoaded(); err != nil {
 		return nil, err
 	}
+	if opts.StdinB64 != nil {
+		if err := s.lib().requireExecStdinBytes(); err != nil {
+			return nil, err
+		}
+	}
 	optsJSON, err := json.Marshal(opts)
 	if err != nil {
 		return nil, fmt.Errorf("marshal exec opts: %w", err)
@@ -3830,6 +3859,11 @@ func (s *Sandbox) ExecStream(ctx context.Context, cmd string, opts ExecOptions) 
 func (s *Sandbox) ExecDefaultStream(ctx context.Context, opts ExecOptions) (*ExecStreamHandle, error) {
 	if err := s.lib().ensureLoaded(); err != nil {
 		return nil, err
+	}
+	if opts.StdinB64 != nil {
+		if err := s.lib().requireExecStdinBytes(); err != nil {
+			return nil, err
+		}
 	}
 	optsJSON, err := json.Marshal(opts)
 	if err != nil {

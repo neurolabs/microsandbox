@@ -1,6 +1,7 @@
 package microsandbox
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"testing"
 )
@@ -22,5 +23,42 @@ func TestDetachedOptionsReuseExistingExecOptions(t *testing.T) {
 	}
 	if config.Cwd != "/tmp" || config.StdinPipe {
 		t.Fatalf("bad options: %#v", config)
+	}
+}
+
+func TestApplyJobStdinBytesMapsToJobInput(t *testing.T) {
+	cfg := jobExecConfig{ExecConfig: ExecConfig{StdinPipe: true}}
+	WithExecStdinBytes([]byte("hello")).applyJob(&cfg)
+	if err := applyJobStdinBytes(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.input == nil || base64.StdEncoding.EncodeToString(*cfg.input) != "aGVsbG8=" {
+		t.Fatalf("input = %v", cfg.input)
+	}
+	if cfg.StdinPipe {
+		t.Fatal("stdin pipe should be cleared for fixed bytes")
+	}
+}
+
+func TestApplyJobStdinBytesRejectsJobInputConflict(t *testing.T) {
+	cfg := jobExecConfig{ExecConfig: ExecConfig{StdinPipe: true}}
+	WithJobInput([]byte("first")).applyJob(&cfg)
+	WithExecStdinBytes([]byte("second")).applyJob(&cfg)
+	if err := applyJobStdinBytes(&cfg); !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestApplyJobStdinBytesRejectsTTY(t *testing.T) {
+	cfg := jobExecConfig{ExecConfig: ExecConfig{TTY: true, StdinBytes: []byte("hello")}}
+	if err := applyJobStdinBytes(&cfg); !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestApplyJobStdinBytesRejectsOversize(t *testing.T) {
+	cfg := jobExecConfig{ExecConfig: ExecConfig{StdinBytes: make([]byte, 64*1024+1)}}
+	if err := applyJobStdinBytes(&cfg); !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
 	}
 }

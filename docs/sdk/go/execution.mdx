@@ -754,7 +754,41 @@ func WithExecStdinPipe() ExecOption
 
 Collected `Exec`, `ExecDefault` and `Shell` reject this option with `ErrInvalidConfig`. Use a streaming method to obtain the stdin sink.
 
-Enable a stdin pipe for the exec session, allowing data to be written via [`ExecHandle.TakeStdin`](#h-takestdin).
+Enable a stdin pipe for the exec session, allowing data to be written via [`ExecHandle.TakeStdin`](#h-takestdin). Applying a stdin option later clears this one; the last stdin option wins.
+
+#### <span className="msb-hn">WithExecStdinBytes()</span>
+
+```go
+func WithExecStdinBytes(data []byte) ExecOption
+```
+
+<Accordion title="Example">
+
+```go
+out, err := sb.Exec(ctx, "cat", nil, m.WithExecStdinBytes([]byte("hello")))
+if err != nil {
+    return err
+}
+fmt.Print(out.Stdout())
+```
+
+</Accordion>
+
+Supply fixed stdin bytes and close stdin after they are written. The slice is copied. Collected and streaming methods both accept it. It is mutually exclusive with [`WithExecStdinPipe`](#withexecstdinpipe); the last stdin option applied wins, so applying this option after the pipe option clears the pipe.
+
+A `nil` slice passed to the option means explicit empty input; leaving `ExecConfig.StdinBytes` unset means no fixed input.
+
+Detached jobs map fixed bytes to the job input. That path requires no TTY and at most 64 KiB; larger input must use an attachment. Combining `WithJobInput` with `WithExecStdinBytes` returns `ErrInvalidConfig`.
+
+<p className="msb-label">Parameters</p>
+
+<div className="msb-params">
+  <div className="msb-param">
+    <div className="msb-param-key"><code>data</code><span className="msb-type">[]byte</span></div>
+    <div className="msb-param-desc">Fixed input bytes. The slice is copied.</div>
+  </div>
+</div>
+
 
 #### <span className="msb-hn">WithExecTTY()</span>
 

@@ -2797,6 +2797,12 @@ pub extern "C" fn msb_supports_secret_policy_modification() -> bool {
     true
 }
 
+/// Capability marker for fixed stdin bytes in the Go bindings.
+#[unsafe(no_mangle)]
+pub extern "C" fn msb_supports_exec_stdin_bytes() -> bool {
+    true
+}
+
 fn parse_sandbox_modify_opts(raw: &str) -> Result<SandboxModifyOpts, FfiError> {
     serde_json::from_str(raw)
         .map_err(|e| FfiError::invalid_argument(format!("invalid modify opts JSON: {e}")))
@@ -4807,6 +4813,7 @@ pub unsafe extern "C" fn msb_sftp_close(
 // ---------------------------------------------------------------------------
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ExecOpts {
     args: Option<Vec<String>>,
     cwd: Option<String>,
@@ -4814,8 +4821,25 @@ struct ExecOpts {
     stdin_pipe: Option<bool>,
     tty: Option<bool>,
     user: Option<String>,
+    stdin_b64: Option<String>,
     #[serde(default)]
     env: HashMap<String, String>,
+}
+
+/// Decode fixed stdin bytes and reject a conflicting pipe request.
+fn decode_exec_stdin(opts: &ExecOpts) -> Result<Option<Vec<u8>>, FfiError> {
+    if opts.stdin_pipe == Some(true) && opts.stdin_b64.is_some() {
+        return Err(FfiError::invalid_argument(
+            "stdin pipe and fixed stdin bytes are mutually exclusive",
+        ));
+    }
+    let Some(encoded) = &opts.stdin_b64 else {
+        return Ok(None);
+    };
+    base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map(Some)
+        .map_err(|error| FfiError::invalid_argument(format!("invalid stdin base64: {error}")))
 }
 
 #[unsafe(no_mangle)]
@@ -4833,11 +4857,15 @@ pub unsafe extern "C" fn msb_sandbox_exec(
         let opts_raw = unsafe { cstr(exec_opts_json) }?;
         let opts: ExecOpts = serde_json::from_str(&opts_raw)
             .map_err(|e| FfiError::invalid_argument(format!("invalid exec opts: {e}")))?;
+        let stdin_bytes = decode_exec_stdin(&opts)?;
         Ok(Box::pin(async move {
             let output = sb
                 .exec_with(&cmd, |mut b| {
                     if let Some(args) = opts.args {
                         b = b.args(args);
+                    }
+                    if let Some(bytes) = stdin_bytes {
+                        b = b.stdin_bytes(bytes);
                     }
                     if let Some(cwd) = opts.cwd {
                         b = b.cwd(cwd);
@@ -4878,11 +4906,15 @@ pub unsafe extern "C" fn msb_sandbox_exec_default(
         let opts_raw = unsafe { cstr(exec_opts_json) }?;
         let opts: ExecOpts = serde_json::from_str(&opts_raw)
             .map_err(|e| FfiError::invalid_argument(format!("invalid exec opts: {e}")))?;
+        let stdin_bytes = decode_exec_stdin(&opts)?;
         Ok(Box::pin(async move {
             let output = sb
                 .exec_default_with(|mut b| {
                     if let Some(args) = opts.args {
                         b = b.args(args);
+                    }
+                    if let Some(bytes) = stdin_bytes {
+                        b = b.stdin_bytes(bytes);
                     }
                     if let Some(cwd) = opts.cwd {
                         b = b.cwd(cwd);
@@ -5669,6 +5701,7 @@ pub unsafe extern "C" fn msb_sandbox_exec_stream(
         let opts_raw = unsafe { cstr(exec_opts_json) }?;
         let opts: ExecOpts = serde_json::from_str(&opts_raw)
             .map_err(|e| FfiError::invalid_argument(format!("invalid exec opts: {e}")))?;
+        let stdin_bytes = decode_exec_stdin(&opts)?;
         Ok(Box::pin(async move {
             let stdin_pipe = opts.stdin_pipe.unwrap_or(false);
             let exec_handle = sb
@@ -5678,6 +5711,9 @@ pub unsafe extern "C" fn msb_sandbox_exec_stream(
                     }
                     if stdin_pipe {
                         b = b.stdin_pipe();
+                    }
+                    if let Some(bytes) = stdin_bytes {
+                        b = b.stdin_bytes(bytes);
                     }
                     if let Some(tty) = opts.tty {
                         b = b.tty(tty);
@@ -5725,6 +5761,7 @@ pub unsafe extern "C" fn msb_sandbox_exec_default_stream(
         let opts_raw = unsafe { cstr(exec_opts_json) }?;
         let opts: ExecOpts = serde_json::from_str(&opts_raw)
             .map_err(|e| FfiError::invalid_argument(format!("invalid exec opts: {e}")))?;
+        let stdin_bytes = decode_exec_stdin(&opts)?;
         Ok(Box::pin(async move {
             let stdin_pipe = opts.stdin_pipe.unwrap_or(false);
             let exec_handle = sb
@@ -5734,6 +5771,9 @@ pub unsafe extern "C" fn msb_sandbox_exec_default_stream(
                     }
                     if stdin_pipe {
                         b = b.stdin_pipe();
+                    }
+                    if let Some(bytes) = stdin_bytes {
+                        b = b.stdin_bytes(bytes);
                     }
                     if let Some(tty) = opts.tty {
                         b = b.tty(tty);
@@ -8823,5 +8863,25 @@ mod tests {
 
         let json = metrics_json(&sample);
         assert_eq!(json["timestamp_unix_ms"], 1_700_000_000_123i64);
+    }
+
+    #[test]
+    fn exec_opts_decodes_fixed_stdin_bytes() {
+        let opts: ExecOpts =
+            serde_json::from_str(r#"{"stdin_b64":"aGVsbG8="}"#).expect("decode exec opts");
+        let decoded = decode_exec_stdin(&opts).unwrap_or_else(|error| panic!("{}", error.message));
+        assert_eq!(decoded, Some(b"hello".to_vec()));
+    }
+
+    #[test]
+    fn exec_opts_rejects_pipe_and_fixed_stdin_bytes() {
+        let opts: ExecOpts = serde_json::from_str(r#"{"stdin_pipe":true,"stdin_b64":"aGVsbG8="}"#)
+            .expect("decode exec opts");
+        assert!(decode_exec_stdin(&opts).is_err());
+    }
+
+    #[test]
+    fn exec_opts_rejects_unknown_fields() {
+        assert!(serde_json::from_str::<ExecOpts>(r#"{"unknown_option":true}"#).is_err());
     }
 }

@@ -76,6 +76,11 @@ bool msb_supports_port_modification(void);
  */
 bool msb_supports_secret_policy_modification(void);
 
+/**
+ * Capability marker for fixed stdin bytes in the Go bindings.
+ */
+bool msb_supports_exec_stdin_bytes(void);
+
 char *msb_sandbox_lookup(uint64_t cancel_id,
                          const char *name,
                          unsigned char *buf,

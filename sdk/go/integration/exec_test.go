@@ -534,3 +534,39 @@ func TestCollectedLargeOutputAndRepeatableCompletion(t *testing.T) {
 		t.Fatalf("execution replayed: %q", count.Stdout())
 	}
 }
+
+// TestExecStdinBytes verifies that collected execution accepts fixed stdin
+// bytes and closes stdin after writing them.
+func TestExecStdinBytes(t *testing.T) {
+	sb := sharedTestSandbox(t)
+	ctx := integrationCtx(t)
+
+	out, err := sb.Exec(ctx, "cat", nil, microsandbox.WithExecStdinBytes([]byte("hello")))
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if got := out.Stdout(); got != "hello" {
+		t.Fatalf("stdout = %q, want %q", got, "hello")
+	}
+}
+
+// TestExecStreamStdinBytes verifies that streaming execution accepts fixed
+// stdin bytes and closes stdin after writing them.
+func TestExecStreamStdinBytes(t *testing.T) {
+	sb := sharedTestSandbox(t)
+	ctx := integrationCtx(t)
+
+	h, err := sb.ExecStream(ctx, "cat", nil, microsandbox.WithExecStdinBytes([]byte("hello")))
+	if err != nil {
+		t.Fatalf("ExecStream: %v", err)
+	}
+	defer h.Close()
+
+	out, err := h.Collect(ctx)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if got := out.Stdout(); got != "hello" {
+		t.Fatalf("stdout = %q, want %q", got, "hello")
+	}
+}

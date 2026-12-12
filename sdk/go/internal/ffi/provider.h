@@ -203,4 +203,5 @@ char * provider_call_msb_sandbox_compact(msb_library *library, uint64_t cancel_i
 #endif
 
 bool provider_has_execution_result(msb_library *library);
+bool provider_has_exec_stdin_bytes(msb_library *library);
 char *provider_call_execution_result(msb_library *library, uint64_t cancel, uint64_t handle, const char *op, const char *command, const char *options, uint8_t **output, size_t *len);

@@ -1210,3 +1210,24 @@ func TestNamedVolumeOptionsAtFFIBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestWithExecStdinBytesCopiesAndClearsPipe(t *testing.T) {
+	input := []byte("hello")
+	config := ExecConfig{StdinPipe: true}
+	WithExecStdinBytes(input)(&config)
+	if config.StdinPipe || string(config.StdinBytes) != "hello" {
+		t.Fatalf("config = %#v", config)
+	}
+	input[0] = 'x'
+	if config.StdinBytes[0] != 'h' {
+		t.Fatal("input was not copied")
+	}
+}
+
+func TestWithExecStdinBytesNilMeansExplicitEmpty(t *testing.T) {
+	var config ExecConfig
+	WithExecStdinBytes(nil)(&config)
+	if config.StdinBytes == nil || len(config.StdinBytes) != 0 {
+		t.Fatalf("StdinBytes = %#v", config.StdinBytes)
+	}
+}

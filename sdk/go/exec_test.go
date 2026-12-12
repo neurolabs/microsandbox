@@ -132,3 +132,28 @@ func TestMaxExecTimeoutRoundsUpWithoutOverflow(t *testing.T) {
 		t.Fatalf("maximum duration rounded to %d seconds", got)
 	}
 }
+
+func TestCollectedExecRejectsPipeAndBytes(t *testing.T) {
+	_, err := execOptionsToFFI(ExecConfig{StdinPipe: true, StdinBytes: []byte("x")})
+	if !IsKind(err, ErrInvalidConfig) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestExecStdinOptionsLastWins(t *testing.T) {
+	var config ExecConfig
+	WithExecStdinBytes([]byte("first"))(&config)
+	WithExecStdinPipe()(&config)
+	if config.StdinBytes != nil || !config.StdinPipe {
+		t.Fatalf("pipe did not win: %#v", config)
+	}
+
+	WithExecStdinBytes([]byte("last"))(&config)
+	opts, err := execOptionsToFFI(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.StdinB64 == nil || *opts.StdinB64 != "bGFzdA==" || opts.StdinPipe {
+		t.Fatalf("bytes did not win: %#v", opts)
+	}
+}

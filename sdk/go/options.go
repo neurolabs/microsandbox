@@ -1686,6 +1686,9 @@ type ExecConfig struct {
 	TTY       bool
 	User      string
 	Env       map[string]string
+	// StdinBytes supplies fixed input and closes stdin after it is written.
+	// A nil slice means unset; an empty non-nil slice supplies empty input.
+	StdinBytes []byte
 }
 
 // ExecOption is a functional option for Exec.
@@ -1706,7 +1709,21 @@ func WithExecTimeout(d time.Duration) ExecOption {
 // WithExecStdinPipe enables a stdin pipe for the exec session, allowing data
 // to be written to the process via ExecHandle.TakeStdin.
 func WithExecStdinPipe() ExecOption {
-	return func(o *ExecConfig) { o.StdinPipe = true }
+	return func(o *ExecConfig) {
+		o.StdinPipe = true
+		o.StdinBytes = nil
+	}
+}
+
+// WithExecStdinBytes supplies fixed stdin bytes and closes stdin after they are
+// written. The slice is copied. It is mutually exclusive with
+// WithExecStdinPipe; the last stdin option applied wins.
+func WithExecStdinBytes(data []byte) ExecOption {
+	bytes := append([]byte{}, data...)
+	return func(o *ExecConfig) {
+		o.StdinBytes = bytes
+		o.StdinPipe = false
+	}
 }
 
 // WithExecTTY controls whether the command runs inside a pseudo-terminal.

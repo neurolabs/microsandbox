@@ -6,8 +6,8 @@ use std::{
 };
 
 use super::{
-    ExecOpts, FfiError, Handle, cancel_unregister, cstr, err_ptr, exec_adapter, get, get_exec,
-    lookup_cancel_token, rt, run_cancellable, write_agent_bytes,
+    ExecOpts, FfiError, Handle, cancel_unregister, cstr, decode_exec_stdin, err_ptr, exec_adapter,
+    get, get_exec, lookup_cancel_token, rt, run_cancellable, write_agent_bytes,
 };
 
 //--------------------------------------------------------------------------------------------------
@@ -67,10 +67,14 @@ pub unsafe extern "C" fn msb_execution_result(
                     "collected execution does not expose stdin; use streaming execution",
                 ));
             }
+            let stdin_bytes = decode_exec_stdin(&options)?;
             rt().block_on(run_cancellable(token, async move {
                 let configure = |mut builder: microsandbox::sandbox::ExecOptionsBuilder| {
                     if let Some(args) = options.args {
                         builder = builder.args(args);
+                    }
+                    if let Some(bytes) = stdin_bytes {
+                        builder = builder.stdin_bytes(bytes);
                     }
                     if let Some(cwd) = options.cwd {
                         builder = builder.cwd(cwd);

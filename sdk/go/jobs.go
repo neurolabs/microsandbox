@@ -144,7 +144,33 @@ func WithJobRlimits(limits ...JobRlimit) JobExecOption {
 }
 
 // WithExecStdinNull closes detached pipe input after startup.
-func WithExecStdinNull() ExecOption { return func(c *ExecConfig) { c.StdinPipe = false } }
+func WithExecStdinNull() ExecOption {
+	return func(c *ExecConfig) {
+		c.StdinPipe = false
+		c.StdinBytes = nil
+	}
+}
+
+// applyJobStdinBytes maps fixed stdin bytes onto the detached job input path.
+// The core job contract accepts at most 64 KiB and no TTY.
+func applyJobStdinBytes(cfg *jobExecConfig) error {
+	if cfg.StdinBytes == nil {
+		return nil
+	}
+	if cfg.input != nil {
+		return &Error{Kind: ErrInvalidConfig, Message: "job input and fixed stdin bytes are mutually exclusive"}
+	}
+	if cfg.TTY || len(cfg.StdinBytes) > 64*1024 {
+		return &Error{
+			Kind:    ErrInvalidConfig,
+			Message: "finite detached input requires pipes and is limited to 64 KiB; use an attachment for larger input",
+		}
+	}
+	bytes := append([]byte{}, cfg.StdinBytes...)
+	cfg.input = &bytes
+	cfg.StdinPipe = false
+	return nil
+}
 
 type jobListConfig struct {
 	all    bool
@@ -245,6 +271,9 @@ func (s *Sandbox) ExecDetached(ctx context.Context, cmd string, args []string, o
 	}
 	if cfg.Timeout < 0 {
 		return nil, fmt.Errorf("job timeout must be positive")
+	}
+	if err := applyJobStdinBytes(&cfg); err != nil {
+		return nil, err
 	}
 	options := map[string]any{"cmd": cmd, "args": args, "tty": cfg.TTY, "no_stdin": !cfg.StdinPipe, "rlimits": cfg.limits}
 	if args == nil {
