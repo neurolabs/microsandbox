@@ -65,6 +65,9 @@ pub use crate::launch::{
     STARTUP_FD, StartupCommand,
 };
 use crate::logging::LogLevel;
+use crate::maintenance::{
+    cleanup_managed_secrets, load_superseded_active_managed_refs, terminal_sandbox_update,
+};
 use crate::metrics::{ConfirmedMemoryLimit, run_metrics_sampler};
 use crate::relay::{self, AgentRelay};
 use crate::{RuntimeError, RuntimeResult};
@@ -1161,9 +1164,11 @@ fn run(
                     .await;
 
                 // Preserve old catalogs while releasing current runtime-owned fields.
-                match crate::maintenance::terminal_sandbox_update(&exit_db).await {
+                let superseded_managed_refs =
+                    load_superseded_active_managed_refs(&exit_db, exit_sandbox_id).await;
+                match terminal_sandbox_update(&exit_db).await {
                     Ok(update) => {
-                        let _ = update
+                        if let Ok(result) = update
                             .col_expr(
                                 sandbox_entity::Column::Status,
                                 Expr::value(sandbox_entity::SandboxStatus::Stopped),
@@ -1171,7 +1176,11 @@ fn run(
                             .col_expr(sandbox_entity::Column::UpdatedAt, Expr::value(now))
                             .filter(sandbox_entity::Column::Id.eq(exit_sandbox_id))
                             .exec(&exit_db)
-                            .await;
+                            .await
+                            && result.rows_affected > 0
+                        {
+                            cleanup_managed_secrets(&exit_run_dir, superseded_managed_refs).await;
+                        }
                     }
                     Err(error) => tracing::warn!(%error, "terminal sandbox update failed"),
                 }
@@ -1551,10 +1560,20 @@ fn run(
                     return;
                 }
                 #[cfg(feature = "net")]
-                if let Some(network_activation) = network_activation_handle {
-                    // Published-port listeners and all packet processing start only after the
-                    // restored workload and local control surfaces are ready.
-                    network_activation.activate();
+                if let Some(network_activation) = network_activation_handle
+                    && let Err(error) = network_activation.activate()
+                {
+                    let error = RuntimeError::Custom(format!(
+                        "activate published network endpoints: {error}"
+                    ));
+                    tracing::error!(%error, "activate restored network");
+                    super::progress::publish_failure(&relay_boot_log_dir, &error);
+                    relay_exit_reason.store(
+                        EXIT_REASON_AGENT_UNRESPONSIVE,
+                        std::sync::atomic::Ordering::SeqCst,
+                    );
+                    relay_exit_handle.trigger();
+                    return;
                 }
                 #[cfg(not(feature = "net"))]
                 let _ = network_activation_handle;
@@ -3087,26 +3106,18 @@ fn build_vm(
 }
 
 /// The bootstrap sent to agentd, before the network adds its secret placeholders.
-///
-/// It always names the placeholders, as an empty list until any are added, so
-/// agentd can tell this runtime from an older one that added them unnamed.
 fn guest_bootstrap(launch: &GuestBootstrap) -> GuestBootstrap {
     let mut bootstrap = launch.clone();
     bootstrap.init_failure_ack = true;
-    bootstrap.secret_env_keys.get_or_insert_with(Vec::new);
     bootstrap
 }
 
-/// Add secret placeholders to the guest's default environment, naming each one.
+/// Add secret placeholders to the guest's default environment.
 #[cfg(feature = "net")]
 fn add_secret_env(
     bootstrap: &mut GuestBootstrap,
     secret_env: Vec<microsandbox_protocol::bootstrap::BootstrapEnvVar>,
 ) {
-    bootstrap
-        .secret_env_keys
-        .get_or_insert_with(Vec::new)
-        .extend(secret_env.iter().map(|variable| variable.key.clone()));
     bootstrap.default_env.extend(secret_env);
 }
 
@@ -3680,7 +3691,7 @@ async fn insert_run(
         started_at: Set(Some(now)),
         ..Default::default()
     };
-    db.transaction(|txn| {
+    db.transaction_immediate(|txn| {
         let record = record.clone();
         async move {
             let policy = crate::command_bindings::admit(&txn, sandbox_id).await?;
@@ -5194,16 +5205,15 @@ mod tests {
     }
 
     #[test]
-    fn test_guest_bootstrap_always_names_secret_placeholders() {
+    fn test_guest_bootstrap_enables_init_failure_ack() {
         let bootstrap = guest_bootstrap(&GuestBootstrap::default());
 
         assert!(bootstrap.init_failure_ack);
-        assert_eq!(bootstrap.secret_env_keys, Some(Vec::new()));
     }
 
     #[cfg(feature = "net")]
     #[test]
-    fn test_secret_placeholders_are_named_as_they_are_added() {
+    fn test_secret_placeholders_are_appended_to_default_env() {
         use microsandbox_protocol::bootstrap::BootstrapEnvVar;
 
         let mut bootstrap = guest_bootstrap(&GuestBootstrap {
@@ -5221,7 +5231,6 @@ mod tests {
             }],
         );
 
-        assert_eq!(bootstrap.secret_env_keys, Some(vec!["API_KEY".to_string()]));
         let keys: Vec<_> = bootstrap.default_env.iter().map(|var| &var.key).collect();
         assert_eq!(keys, ["MODE", "API_KEY"]);
     }

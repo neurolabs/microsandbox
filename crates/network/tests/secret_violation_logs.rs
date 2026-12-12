@@ -705,6 +705,40 @@ fn basic_auth_substitution_reports_authorization() {
 }
 
 #[test]
+fn plain_http_substitutions_report_each_request_authority() {
+    let logs = CapturedLogs::default();
+    let _subscriber = tracing::subscriber::set_default(logs.clone());
+    let config = SecretsConfig {
+        secrets: vec![
+            SecretBuilder::new()
+                .env("API_KEY")
+                .value("real-secret")
+                .placeholder("$KEY")
+                .allow_any_host_dangerous(true)
+                .require_tls_identity(false)
+                .build()
+                .unwrap(),
+        ],
+        ..Default::default()
+    };
+    let mut handler = SecretsHandler::new(&config, "first.example", false)
+        .with_guest_dst("192.0.2.1:80".parse().unwrap());
+
+    for host in ["first.example", "second.example"] {
+        let request =
+            format!("GET / HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer $KEY\r\n\r\n");
+        handler.substitute(request.as_bytes()).unwrap();
+    }
+
+    let records = substitution_records(&logs);
+    let destinations: Vec<_> = records
+        .iter()
+        .map(|record| record.fields["destination"].as_str())
+        .collect();
+    assert_eq!(destinations, ["first.example", "second.example"]);
+}
+
+#[test]
 fn successful_substitution_logs_through_proxy() {
     let logs = CapturedLogs::default();
     let _subscriber = tracing::subscriber::set_default(logs.clone());
