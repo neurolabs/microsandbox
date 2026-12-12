@@ -1803,7 +1803,16 @@ async fn validate_prospective_runtime(
         return Ok(());
     }
 
-    validate_runtime_config(prospective, local.config()).await
+    let recording = local.launch_network_event_recording(prospective);
+    let mut launch_config;
+    let config = if restart_required && recording != prospective.network_policy_events {
+        launch_config = prospective.clone();
+        launch_config.network_policy_events = recording;
+        &launch_config
+    } else {
+        prospective
+    };
+    validate_runtime_config(config, local.config()).await
 }
 
 fn plan_requires_restart(plan: &SandboxModificationPlan) -> bool {

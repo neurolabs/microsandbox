@@ -68,6 +68,7 @@ mod types;
 mod watch;
 
 pub use cursor::{LogCursor, LogCursorParseError};
+pub(crate) use event::event_stream;
 pub use event::{
     EventCategory, EventStream, EventStreamOptions, NetworkDetails, NetworkEventDetails,
     NetworkEventKind, NetworkEventOutcome, NetworkEventRecord, NetworkEventSecret, SandboxEvent,
@@ -374,24 +375,6 @@ pub(crate) async fn log_stream_from_dir_registry(
     )
     .await?;
     Ok(engine.into_stream())
-}
-
-pub(crate) async fn event_stream(
-    backend: &dyn crate::context::Context,
-    name: &str,
-    opts: &EventStreamOptions,
-    registry: Option<&LogRegistry>,
-) -> MicrosandboxResult<EventStream> {
-    #[cfg(all(unix, feature = "local"))]
-    if let Some(local) = backend.as_local() {
-        return event::stream_local(local, name, opts, registry).await;
-    }
-    #[cfg(not(all(unix, feature = "local")))]
-    let _ = (backend, name, opts, registry);
-
-    Err(crate::MicrosandboxError::local_only(
-        crate::Operation::SandboxEventStream,
-    ))
 }
 
 //--------------------------------------------------------------------------------------------------

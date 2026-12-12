@@ -2,6 +2,7 @@
 
 use super::{Sandbox, SandboxConfigInspection, SandboxId, SandboxStatus};
 use crate::MicrosandboxResult;
+use crate::logs::{EventStream, EventStreamOptions, event_stream};
 
 //--------------------------------------------------------------------------------------------------
 // Types
@@ -41,6 +42,14 @@ pub struct SandboxInfo {
 //--------------------------------------------------------------------------------------------------
 
 impl Sandbox {
+    /// Subscribe to structured events recorded by this local sandbox.
+    ///
+    /// Enable recording when creating the sandbox. A stopped sandbox can replay
+    /// retained events, and a following stream receives events as they are logged.
+    pub async fn event_stream(&self, opts: &EventStreamOptions) -> MicrosandboxResult<EventStream> {
+        event_stream(self.backend.as_ref(), &self.name, opts, None).await
+    }
+
     /// Return captured launch outcomes without I/O or runtime preparation.
     ///
     /// Unprepared lookups return `None`. These flags belong to the receiver's

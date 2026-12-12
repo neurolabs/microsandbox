@@ -17,9 +17,10 @@ pub use microsandbox_types::network_event::{
 #[cfg(all(unix, feature = "local"))]
 use microsandbox_types::network_event::{RECORD_PREFIX, VERSION};
 
-use super::{LogCursor, LogStreamStart};
+use super::{LogCursor, LogRegistry, LogStreamStart};
 #[cfg(all(unix, feature = "local"))]
-use super::{LogEngine, LogFileConfig, LogFileFormat, LogRegistry, LogSource, SandboxLogger};
+use super::{LogEngine, LogFileConfig, LogFileFormat, LogSource, SandboxLogger};
+use crate::context::Context;
 #[cfg(all(unix, feature = "local"))]
 use crate::context::LocalContext;
 use crate::{MicrosandboxError, MicrosandboxResult};
@@ -234,8 +235,26 @@ impl std::str::FromStr for EventCategory {
 // Functions
 //--------------------------------------------------------------------------------------------------
 
+pub(crate) async fn event_stream(
+    backend: &dyn Context,
+    name: &str,
+    opts: &EventStreamOptions,
+    registry: Option<&LogRegistry>,
+) -> MicrosandboxResult<EventStream> {
+    #[cfg(all(unix, feature = "local"))]
+    if let Some(local) = backend.as_local() {
+        return stream_local(local, name, opts, registry).await;
+    }
+    #[cfg(not(all(unix, feature = "local")))]
+    let _ = (backend, name, opts, registry);
+
+    Err(MicrosandboxError::local_only(
+        crate::Operation::SandboxEventStream,
+    ))
+}
+
 #[cfg(all(unix, feature = "local"))]
-pub(super) async fn stream_local(
+async fn stream_local(
     local: &LocalContext,
     name: &str,
     opts: &EventStreamOptions,
@@ -365,6 +384,7 @@ mod tests {
     use std::time::Duration;
 
     use futures::StreamExt;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -378,30 +398,36 @@ mod tests {
         let log_dir = super::super::log_dir_for_local(&local, "sbx");
         fs::create_dir_all(&log_dir).unwrap();
         let runtime_log = log_dir.join("runtime.log");
-        let denied = concat!(
-            "2026-01-01T00:00:00Z DEBUG microsandbox_network::policy_event: ",
-            r#"{"version":1,"kind":"dns","outcome":"denied","destination":"blocked.example","direction":"egress","protocol":"udp","reason":"query_policy"}"#,
-            "
-",
-        );
-        let injected = concat!(
-            "2026-01-01T00:00:01Z DEBUG microsandbox_network::policy_event: ",
-            r#"{"version":1,"kind":"secret","outcome":"substituted","destination":"api.example:443","direction":"egress","protocol":"http/2","secret_env_var":"TOKEN","location":"header","field":"authorization","http2_stream_id":1}"#,
-            "
-",
-        );
-        fs::write(&runtime_log, denied).unwrap();
-        fs::write(log_dir.join("kernel.log"), injected).unwrap();
+        let fixtures: Vec<Value> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/protocol-fixtures/sandbox-events-v1.json"
+        )))
+        .unwrap();
+        let [dns, secret, connection] = fixtures.as_slice() else {
+            panic!("expected DNS, secret, and connection fixtures");
+        };
+        let log_line =
+            |fixture: &Value, time| format!("{time} {RECORD_PREFIX}{}\n", fixture["stored"]);
+        let secret_line = log_line(secret, "2026-01-01T00:00:01Z");
+        let connection_line = log_line(connection, "2026-01-01T00:00:02Z");
+        fs::write(&runtime_log, log_line(dns, "2026-01-01T00:00:00Z")).unwrap();
+        fs::write(log_dir.join("kernel.log"), &secret_line).unwrap();
+
+        let assert_exported = |event: &SandboxEvent, fixture: &Value| {
+            let mut expected = fixture["exported"].clone();
+            // The cursor carries the inode and offset of this temporary log.
+            expected["cursor"] = json!(event.cursor.to_string());
+            assert_eq!(serde_json::to_value(event).unwrap(), expected);
+        };
 
         let opts = EventStreamOptions::default();
         let mut first = stream_local(&local, "sbx", &opts, None).await.unwrap();
         let event = first.next().await.unwrap().unwrap();
-        assert_eq!(event.outcome(), "denied");
-        assert_eq!(event.json_details().unwrap()["reason"], "query_policy");
+        assert_exported(&event, dns);
         assert!(first.next().await.is_none());
 
         fs::rename(&runtime_log, log_dir.join("runtime.log.1")).unwrap();
-        fs::write(&runtime_log, injected).unwrap();
+        fs::write(&runtime_log, secret_line + &connection_line).unwrap();
 
         let cursor = event.cursor.to_string().parse().unwrap();
         let opts = EventStreamOptions::new(LogStreamStart::From(cursor), None, true);
@@ -411,10 +437,9 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap();
-        assert_eq!(event.outcome(), "substituted");
-        let details = event.json_details().unwrap();
-        assert_eq!(details["secret_env_var"], "TOKEN");
-        assert_eq!(details["field"], "authorization");
+        assert_exported(&event, secret);
+        let event = live.next().await.unwrap().unwrap();
+        assert_exported(&event, connection);
 
         let opts = EventStreamOptions::new(LogStreamStart::From(event.cursor), None, false);
         let mut exhausted = stream_local(&local, "sbx", &opts, None).await.unwrap();

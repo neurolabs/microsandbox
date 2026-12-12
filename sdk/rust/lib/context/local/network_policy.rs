@@ -9,6 +9,14 @@ use super::LocalContext;
 //--------------------------------------------------------------------------------------------------
 
 impl LocalContext {
+    /// Resolve event recording for a launch without changing the saved configuration.
+    pub(crate) fn launch_network_event_recording(&self, config: &SandboxConfig) -> bool {
+        self.inner
+            .config
+            .managed_network_event_recording()
+            .unwrap_or(config.network_policy_events)
+    }
+
     /// Resolve the effective guest-facing TCP relay settings for a sandbox launch.
     ///
     /// Preserves the caller's `spec.network.tcp_nagle` in `network_tcp_nagle_before_host_override`

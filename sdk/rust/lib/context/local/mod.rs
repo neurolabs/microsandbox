@@ -120,13 +120,6 @@ struct MigrationLock {
 //--------------------------------------------------------------------------------------------------
 
 impl LocalContext {
-    pub(crate) fn launch_network_event_recording(&self, config: &crate::SandboxConfig) -> bool {
-        self.inner
-            .config
-            .managed_network_event_recording()
-            .unwrap_or(config.network_policy_events)
-    }
-
     /// Construct a `LocalContext` whose DB pool initialises on first access.
     ///
     /// The config is read from `~/.microsandbox/config.json` (honouring
@@ -1940,6 +1933,27 @@ mod tests {
                         .get(older.clone(), "policy-first")
                         .await
                         .unwrap();
+                    let error = existing
+                        .modify()
+                        .max_cpus(2)
+                        .restart()
+                        .apply()
+                        .await
+                        .expect_err("a restart-backed modification requires recording support");
+                    assert!(
+                        error.to_string().contains("network policy event recording"),
+                        "{error}"
+                    );
+                    assert_eq!(
+                        restarted.status().await.unwrap(),
+                        crate::sandbox::SandboxStatus::Running
+                    );
+                    let result = restarted
+                        .exec("true", std::iter::empty::<&str>())
+                        .await
+                        .unwrap();
+                    assert!(result.status().success);
+
                     let error = existing
                         .restart()
                         .await

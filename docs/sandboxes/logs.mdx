@@ -245,6 +245,13 @@ for {
     fmt.Println(event.Kind, event.Outcome, event.Details.Destination)
 }
 ```
+
+```ruby Ruby
+sandbox = Microsandbox::Sandbox.create("audit-demo", image: "alpine", record_events: [:network])
+sandbox.event_stream(categories: [:network], follow: true).each do |event|
+  puts "#{event.kind} #{event.outcome} #{event.details.fetch('destination')}"
+end
+```
 </CodeGroup>
 
 Following delivers events as the runtime logs them. Use the event's cursor to

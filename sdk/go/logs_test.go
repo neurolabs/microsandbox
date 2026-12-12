@@ -1,12 +1,49 @@
 package microsandbox
 
 import (
+	"encoding/json"
+	"os"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/superradcompany/microsandbox/sdk/go/internal/ffi"
 )
+
+func TestSandboxEventJSONContract(t *testing.T) {
+	data, err := os.ReadFile("../../packages/protocol-fixtures/sandbox-events-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Exported json.RawMessage `json:"exported"`
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range cases {
+		var event SandboxEvent
+		if err := json.Unmarshal(fixture.Exported, &event); err != nil {
+			t.Fatal(err)
+		}
+		t.Run(event.Kind, func(t *testing.T) {
+			encoded, err := json.Marshal(event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, want map[string]any
+			if err := json.Unmarshal(encoded, &got); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(fixture.Exported, &want); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("round-trip event = %s, want %s", encoded, fixture.Exported)
+			}
+		})
+	}
+}
 
 func TestLogOptionsToFFI(t *testing.T) {
 	since := time.Unix(10, int64(123*time.Millisecond))

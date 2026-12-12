@@ -36,7 +36,7 @@ pub struct EventsArgs {
     name: Option<String>,
 
     /// Read events across sandboxes in the selected local backend.
-    #[arg(long, conflicts_with = "name")]
+    #[arg(short, long, conflicts_with = "name")]
     all: bool,
 
     /// Keep reading new events as they are recorded.

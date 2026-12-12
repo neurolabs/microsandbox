@@ -98,7 +98,7 @@ pub struct JsSandboxEvent {
     pub category: String,
     pub kind: String,
     pub outcome: String,
-    pub details: JsNetworkEventDetails,
+    pub details: NetworkEventDetails,
     pub cursor: String,
     pub timestamp_ms: f64,
 }
@@ -106,7 +106,7 @@ pub struct JsSandboxEvent {
 /// Details of a network policy decision.
 #[derive(serde::Deserialize)]
 #[napi(object, object_from_js = false, js_name = "NetworkEventDetails")]
-pub struct JsNetworkEventDetails {
+pub struct NetworkEventDetails {
     pub destination: String,
     pub direction: String,
     pub protocol: String,

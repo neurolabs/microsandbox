@@ -176,3 +176,29 @@ impl NetworkEventOutcome {
         }
     }
 }
+
+//--------------------------------------------------------------------------------------------------
+// Tests
+//--------------------------------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::*;
+
+    #[test]
+    fn stored_records_preserve_the_shared_event_contract() {
+        let fixtures: Vec<Value> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../protocol-fixtures/sandbox-events-v1.json"
+        )))
+        .unwrap();
+
+        for fixture in fixtures {
+            let stored = &fixture["stored"];
+            let record: NetworkEventRecord = serde_json::from_value(stored.clone()).unwrap();
+            assert_eq!(serde_json::to_value(record).unwrap(), *stored);
+        }
+    }
+}
