@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -603,5 +604,21 @@ func TestAttachRlimits(t *testing.T) {
 	}
 	if strings.TrimSpace(got) != "128" {
 		t.Fatalf("ulimit -n = %q, want 128", strings.TrimSpace(got))
+	}
+}
+
+// TestExecStdinBytesPreservesBinary verifies that non-UTF-8 stdin bytes
+// round-trip through the base64 FFI field without text conversion.
+func TestExecStdinBytesPreservesBinary(t *testing.T) {
+	sb := sharedTestSandbox(t)
+	ctx := integrationCtx(t)
+
+	payload := []byte{0xff, 0x00, 0xfe, 0x80, 0x01}
+	out, err := sb.Exec(ctx, "cat", nil, microsandbox.WithExecStdinBytes(payload))
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if !bytes.Equal(out.StdoutBytes(), payload) {
+		t.Fatalf("stdout = %v, want %v", out.StdoutBytes(), payload)
 	}
 }

@@ -144,6 +144,11 @@ func (s *Sandbox) Shell(ctx context.Context, command string, opts ...ExecOption)
 	if err != nil {
 		return nil, err
 	}
+	if ffiOpts.StdinB64 != nil {
+		if err := s.inner.RequireExecStdinBytes(); err != nil {
+			return nil, wrapFFI(err)
+		}
+	}
 	shell, err := s.inner.ShellPath(ctx)
 	if err != nil {
 		return nil, wrapFFI(err)
@@ -344,9 +349,23 @@ func (s *Sandbox) ExecDefaultStream(ctx context.Context, opts ...ExecOption) (*E
 // This call is nonblocking, the handle returns immediately and the stream starts
 // in the background.
 func (s *Sandbox) ShellStream(ctx context.Context, command string, opts ...ExecOption) (*ExecHandle, error) {
+	ffiOpts, err := streamExecOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	if ffiOpts.StdinB64 != nil {
+		if err := s.inner.RequireExecStdinBytes(); err != nil {
+			return nil, wrapFFI(err)
+		}
+	}
 	shell, err := s.inner.ShellPath(ctx)
 	if err != nil {
 		return nil, wrapFFI(err)
 	}
-	return s.ExecStream(ctx, shell, []string{"-c", command}, opts...)
+	ffiOpts.Args = []string{"-c", command}
+	h, err := s.inner.ExecStream(ctx, shell, ffiOpts)
+	if err != nil {
+		return nil, wrapFFI(err)
+	}
+	return &ExecHandle{inner: h}, nil
 }

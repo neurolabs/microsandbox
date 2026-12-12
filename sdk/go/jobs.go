@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"strings"
 	"sync/atomic"
 
 	"github.com/superradcompany/microsandbox/sdk/go/internal/ffi"
@@ -124,6 +125,36 @@ type jobExecOption func(*jobExecConfig)
 
 func (o jobExecOption) applyJob(c *jobExecConfig) { o(c) }
 
+// jobRlimitJSON is the historical core job wire spelling, whose resource names
+// are PascalCase. Older native libraries deserialize this shape directly.
+type jobRlimitJSON struct {
+	Resource string `json:"resource"`
+	Soft     uint64 `json:"soft"`
+	Hard     uint64 `json:"hard"`
+}
+
+// jobRlimitsJSON encodes limits with the core-compatible PascalCase resource
+// spelling while keeping the public Go API lowercase.
+func jobRlimitsJSON(limits []Rlimit) []jobRlimitJSON {
+	if limits == nil {
+		return nil
+	}
+	wire := make([]jobRlimitJSON, 0, len(limits))
+	for _, limit := range limits {
+		lower := strings.ToLower(string(limit.Resource))
+		resource := lower
+		if lower != "" {
+			resource = strings.ToUpper(lower[:1]) + lower[1:]
+		}
+		wire = append(wire, jobRlimitJSON{
+			Resource: resource,
+			Soft:     limit.Soft,
+			Hard:     limit.Hard,
+		})
+	}
+	return wire
+}
+
 // JobRlimit is a Linux resource limit, for example resource "nofile".
 //
 // Deprecated: use Rlimit.
@@ -135,7 +166,11 @@ type JobRlimit struct {
 
 // ToRlimit converts a legacy JobRlimit into the canonical typed limit.
 func (r JobRlimit) ToRlimit() Rlimit {
-	return Rlimit{Resource: RlimitResource(r.Resource), Soft: r.Soft, Hard: r.Hard}
+	resource, ok := normalizeRlimitResource(r.Resource)
+	if !ok {
+		resource = RlimitResource(strings.ToLower(r.Resource))
+	}
+	return Rlimit{Resource: resource, Soft: r.Soft, Hard: r.Hard}
 }
 
 // WithJobInput provides at most 64 KiB of finite input, then EOF. Larger input uses attachment writes.
@@ -296,7 +331,7 @@ func (s *Sandbox) ExecDetached(ctx context.Context, cmd string, args []string, o
 	if err := validateRlimits(cfg.limits); err != nil {
 		return nil, err
 	}
-	options := map[string]any{"cmd": cmd, "args": args, "tty": cfg.TTY, "no_stdin": !cfg.StdinPipe, "rlimits": cfg.limits}
+	options := map[string]any{"cmd": cmd, "args": args, "tty": cfg.TTY, "no_stdin": !cfg.StdinPipe, "rlimits": jobRlimitsJSON(cfg.limits)}
 	if args == nil {
 		options["args"] = []string{}
 	}

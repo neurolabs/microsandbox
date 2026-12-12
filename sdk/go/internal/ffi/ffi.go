@@ -3238,6 +3238,16 @@ func (library *Library) requireExecStdinBytes() error {
 	return nil
 }
 
+// RequireExecStdinBytes refuses fixed stdin bytes on a native library that
+// predates the capability marker. Callers use it before other native work,
+// such as configured-shell lookup.
+func (s *Sandbox) RequireExecStdinBytes() error {
+	if err := s.lib().ensureLoaded(); err != nil {
+		return err
+	}
+	return s.lib().requireExecStdinBytes()
+}
+
 func (s *Sandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (*ExecResult, error) {
 	if err := s.lib().ensureLoaded(); err != nil {
 		return nil, err

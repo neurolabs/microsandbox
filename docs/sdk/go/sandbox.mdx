@@ -1818,7 +1818,7 @@ Override per-sandbox metrics sampling. Zero disables sampling, matching the core
 func WithDisableMetricsSample() SandboxOption
 ```
 
-Force-disable per-sandbox metrics sampling. This option cannot be combined with a positive [`WithMetricsSampleInterval`](#withmetricssampleinterval). Applying the interval option later clears the disable flag; the last option wins.
+Force-disable per-sandbox metrics sampling. Applying this option clears any earlier sampling interval, so the last metrics-sampling option wins. A direct `SandboxConfig` literal with both a positive `MetricsSampleInterval` and `DisableMetricsSample` is rejected with `ErrInvalidConfig`.
 
 #### <span className="msb-recv"></span><span className="msb-hn">WithRegistryAuth()</span>
 

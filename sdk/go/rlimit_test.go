@@ -22,3 +22,16 @@ func TestValidateRlimitsRejectsInvertedRange(t *testing.T) {
 		t.Fatalf("err = %v, want ErrInvalidConfig", err)
 	}
 }
+
+func TestJobRlimitToRlimitNormalizesResourceCase(t *testing.T) {
+	got := (JobRlimit{Resource: "Nofile", Soft: 64, Hard: 128}).ToRlimit()
+	if got.Resource != RlimitNofile {
+		t.Fatalf("requested resource = %q, want %q", got.Resource, RlimitNofile)
+	}
+}
+
+func TestValidateRlimitsAcceptsCorePascalCase(t *testing.T) {
+	if err := validateRlimits([]Rlimit{{Resource: "Nofile", Soft: 1, Hard: 2}}); err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+}

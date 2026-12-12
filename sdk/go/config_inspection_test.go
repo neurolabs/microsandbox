@@ -100,3 +100,27 @@ func TestDecodeInspectedRlimitsPreservesFullUint64(t *testing.T) {
 		t.Fatalf("got %#v", got)
 	}
 }
+
+func TestDecodeInspectedRlimitsAcceptsLocalPascalCase(t *testing.T) {
+	raw := []byte(`{"spec":{"rlimits":[{"resource":"Nofile","soft":64,"hard":128}]}}`)
+	got, err := decodeInspectedRlimits(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Resource != RlimitNofile {
+		t.Fatalf("got %#v", got)
+	}
+}
+
+func TestRlimitValuesAcceptsPascalCaseMaps(t *testing.T) {
+	spec := SandboxInspectionSpec{Rlimits: []map[string]any{
+		{"resource": "Nofile", "soft": float64(64), "hard": float64(128)},
+	}}
+	got, err := spec.RlimitValues()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Resource != RlimitNofile {
+		t.Fatalf("got %#v", got)
+	}
+}

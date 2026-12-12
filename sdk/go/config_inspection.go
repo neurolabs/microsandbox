@@ -3,6 +3,7 @@ package microsandbox
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math"
 	"strconv"
 )
@@ -87,13 +88,14 @@ func (s SandboxInspectionSpec) RlimitValues() ([]Rlimit, error) {
 	}
 	limits := make([]Rlimit, 0, len(s.Rlimits))
 	for _, raw := range s.Rlimits {
-		resource, _ := raw["resource"].(string)
+		resourceName, _ := raw["resource"].(string)
+		resource, okResource := normalizeRlimitResource(resourceName)
 		soft, okSoft := numberToUint64(raw["soft"])
 		hard, okHard := numberToUint64(raw["hard"])
-		if resource == "" || !okSoft || !okHard {
+		if !okResource || !okSoft || !okHard {
 			return nil, &Error{Kind: ErrInvalidConfig, Message: "malformed inspected rlimit entry"}
 		}
-		limits = append(limits, Rlimit{Resource: RlimitResource(resource), Soft: soft, Hard: hard})
+		limits = append(limits, Rlimit{Resource: resource, Soft: soft, Hard: hard})
 	}
 	if err := validateRlimits(limits); err != nil {
 		return nil, err
@@ -120,6 +122,10 @@ func decodeInspectedRlimits(raw []byte) ([]Rlimit, error) {
 	}
 	limits := make([]Rlimit, 0, len(envelope.Spec.Rlimits))
 	for _, entry := range envelope.Spec.Rlimits {
+		resource, ok := normalizeRlimitResource(entry.Resource)
+		if !ok {
+			return nil, &Error{Kind: ErrInvalidConfig, Message: fmt.Sprintf("unknown rlimit resource %q", entry.Resource)}
+		}
 		soft, err := strconv.ParseUint(entry.Soft.String(), 10, 64)
 		if err != nil {
 			return nil, &Error{Kind: ErrInvalidConfig, Message: "malformed inspected rlimit soft value"}
@@ -129,7 +135,7 @@ func decodeInspectedRlimits(raw []byte) ([]Rlimit, error) {
 			return nil, &Error{Kind: ErrInvalidConfig, Message: "malformed inspected rlimit hard value"}
 		}
 		limits = append(limits, Rlimit{
-			Resource: RlimitResource(entry.Resource),
+			Resource: resource,
 			Soft:     soft,
 			Hard:     hard,
 		})

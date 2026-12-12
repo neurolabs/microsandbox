@@ -1,6 +1,9 @@
 package microsandbox
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // RlimitResource names a POSIX resource limit. Values match the lowercase
 // spelling used by the other SDKs.
@@ -49,7 +52,7 @@ type Rlimit struct {
 }
 
 func validRlimitResource(resource RlimitResource) bool {
-	switch resource {
+	switch RlimitResource(strings.ToLower(string(resource))) {
 	case RlimitCPU, RlimitFsize, RlimitData, RlimitStack, RlimitCore, RlimitRSS,
 		RlimitNproc, RlimitNofile, RlimitMemlock, RlimitAS, RlimitLocks,
 		RlimitSigpending, RlimitMsgqueue, RlimitNice, RlimitRtprio, RlimitRttime:
@@ -57,6 +60,16 @@ func validRlimitResource(resource RlimitResource) bool {
 	default:
 		return false
 	}
+}
+
+// normalizeRlimitResource maps the core persistence spelling (PascalCase) and
+// any other casing onto the public lowercase spelling.
+func normalizeRlimitResource(raw string) (RlimitResource, bool) {
+	resource := RlimitResource(strings.ToLower(raw))
+	if !validRlimitResource(resource) {
+		return "", false
+	}
+	return resource, true
 }
 
 // validateRlimits rejects unknown resources and inverted soft/hard ranges.

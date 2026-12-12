@@ -933,10 +933,12 @@ func WithMetricsSampleInterval(interval time.Duration) SandboxOption {
 	}
 }
 
-// WithDisableMetricsSample force-disables metrics sampling.
+// WithDisableMetricsSample force-disables metrics sampling. Applying it clears
+// any previously configured sampling interval; the last option wins.
 func WithDisableMetricsSample() SandboxOption {
 	return func(o *SandboxConfig) {
 		o.DisableMetricsSample = true
+		o.MetricsSampleInterval = nil
 	}
 }
 

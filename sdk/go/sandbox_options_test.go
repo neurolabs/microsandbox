@@ -1343,3 +1343,27 @@ func TestMetricsSamplingZeroDisablesAndMaps(t *testing.T) {
 		t.Fatalf("interval = %v", got.MetricsSampleIntervalMs)
 	}
 }
+
+func TestMetricsSamplingOptionsLastWins(t *testing.T) {
+	interval := 2 * time.Second
+
+	disabledLast := SandboxConfig{}
+	WithMetricsSampleInterval(interval)(&disabledLast)
+	WithDisableMetricsSample()(&disabledLast)
+	if disabledLast.MetricsSampleInterval != nil || !disabledLast.DisableMetricsSample {
+		t.Fatalf("disable did not win: %#v", disabledLast)
+	}
+	if err := validateMetricsSampleOptions(disabledLast); err != nil {
+		t.Fatalf("disable-last config invalid: %v", err)
+	}
+
+	intervalLast := SandboxConfig{}
+	WithDisableMetricsSample()(&intervalLast)
+	WithMetricsSampleInterval(interval)(&intervalLast)
+	if intervalLast.DisableMetricsSample || intervalLast.MetricsSampleInterval == nil {
+		t.Fatalf("interval did not win: %#v", intervalLast)
+	}
+	if err := validateMetricsSampleOptions(intervalLast); err != nil {
+		t.Fatalf("interval-last config invalid: %v", err)
+	}
+}

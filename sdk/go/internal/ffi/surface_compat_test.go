@@ -1,0 +1,110 @@
+//go:build surface_compat
+
+package ffi
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+)
+
+// These tests use an actual older native library in a separate process because
+// dlopen is global. Each operation must refuse before touching its handle.
+
+func requireOlderSurfaceLibrary(t *testing.T) {
+	t.Helper()
+	path := os.Getenv("MSB_OLD_SURFACE_NATIVE")
+	if path == "" {
+		t.Skip("requires a native library predating the surface-win markers")
+	}
+	if err := Load(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func expectUnsupported(t *testing.T, err error) {
+	t.Helper()
+	var nativeError *Error
+	if !errors.As(err, &nativeError) || nativeError.Kind != KindUnsupportedOperation {
+		t.Fatalf("operation did not refuse before dispatch: %v", err)
+	}
+}
+
+func TestExecStdinBytesRefusesOlderNativeLibrary(t *testing.T) {
+	requireOlderSurfaceLibrary(t)
+	encoded := "aGVsbG8="
+	opts := ExecOptions{StdinB64: &encoded}
+	expectUnsupported(t, func() error {
+		_, err := (&Sandbox{}).Exec(context.Background(), "true", opts)
+		return err
+	}())
+	expectUnsupported(t, func() error {
+		_, err := (&Sandbox{}).ExecDefault(context.Background(), opts)
+		return err
+	}())
+	expectUnsupported(t, func() error {
+		_, err := (&Sandbox{}).ExecStream(context.Background(), "true", opts)
+		return err
+	}())
+	expectUnsupported(t, func() error {
+		_, err := (&Sandbox{}).ExecDefaultStream(context.Background(), opts)
+		return err
+	}())
+}
+
+func TestShellStdinBytesRefusesOlderNativeLibraryBeforeLookup(t *testing.T) {
+	requireOlderSurfaceLibrary(t)
+	encoded := "aGVsbG8="
+	// The old library rejects both configured-shell lookup and fixed stdin
+	// bytes; the stdin marker must be the reason reported.
+	_, err := (&Sandbox{}).Exec(context.Background(), "true", ExecOptions{StdinB64: &encoded})
+	expectUnsupported(t, err)
+}
+
+func TestMetricsSampleOptionsRefuseOlderNativeLibrary(t *testing.T) {
+	requireOlderSurfaceLibrary(t)
+	interval := uint64(1000)
+	expectUnsupported(t, func() error {
+		_, err := CreateSandbox(context.Background(), "surface-win", CreateOptions{MetricsSampleIntervalMs: &interval})
+		return err
+	}())
+	expectUnsupported(t, func() error {
+		_, err := CreateSandbox(context.Background(), "surface-win", CreateOptions{DisableMetricsSample: true})
+		return err
+	}())
+}
+
+func TestAttachRlimitsRefuseOlderNativeLibrary(t *testing.T) {
+	requireOlderSurfaceLibrary(t)
+	opts := AttachOptions{Rlimits: []Rlimit{{Resource: "nofile", Soft: 1, Hard: 2}}}
+	expectUnsupported(t, func() error {
+		_, err := (&Sandbox{}).Attach(context.Background(), "true", opts)
+		return err
+	}())
+	expectUnsupported(t, func() error {
+		_, err := (&Sandbox{}).AttachDefault(context.Background(), opts)
+		return err
+	}())
+}
+
+// The positive side: a current native library exposes all three markers.
+func TestSurfaceMarkersPresentInCurrentNativeLibrary(t *testing.T) {
+	path := os.Getenv("MSB_CURRENT_SURFACE_NATIVE")
+	if path == "" {
+		t.Skip("requires a current native library")
+	}
+	if err := Load(path); err != nil {
+		t.Fatal(err)
+	}
+	library := defaultLibrary()
+	if err := library.requireExecStdinBytes(); err != nil {
+		t.Errorf("exec stdin marker missing: %v", err)
+	}
+	if err := library.requireMetricsSampleOptions(); err != nil {
+		t.Errorf("metrics sample marker missing: %v", err)
+	}
+	if err := library.requireAttachRlimits(); err != nil {
+		t.Errorf("attach rlimit marker missing: %v", err)
+	}
+}

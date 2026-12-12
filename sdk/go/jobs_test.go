@@ -75,3 +75,13 @@ func TestJobResourceLimitsMatchDeprecatedOption(t *testing.T) {
 		t.Fatalf("legacy %#v != canonical %#v", legacy.limits, canonical.limits)
 	}
 }
+
+func TestJobRlimitsUseCoreResourceSpelling(t *testing.T) {
+	wire := jobRlimitsJSON([]Rlimit{
+		{Resource: RlimitNofile, Soft: 64, Hard: 128},
+		{Resource: RlimitRtprio, Soft: 1, Hard: 2},
+	})
+	if len(wire) != 2 || wire[0].Resource != "Nofile" || wire[1].Resource != "Rtprio" {
+		t.Fatalf("wire = %#v", wire)
+	}
+}
