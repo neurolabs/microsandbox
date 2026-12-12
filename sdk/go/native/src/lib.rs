@@ -77,7 +77,7 @@ use microsandbox::{
     logs::{LogOptions, LogSource},
     sandbox::{
         DeploymentProfile, FsEntryKind, PullPolicy, SecurityProfile,
-        exec::{ExecControl, ExecEvent, ExecHandle, ExecSink},
+        exec::{ExecControl, ExecEvent, ExecHandle, ExecSink, Rlimit},
         fs::{FsReadStream, FsWriteSink},
         ssh::{SftpClient, SshClient, SshServer, SshStdioStream},
     },
@@ -7955,7 +7955,7 @@ pub unsafe extern "C" fn msb_sandbox_attach(
         let rlimits = opts
             .rlimits
             .into_iter()
-            .map(crate::rlimit::to_core)
+            .map(Rlimit::try_from)
             .collect::<Result<Vec<_>, _>>()?;
         let exit_code = rt().block_on(async {
             tokio::select! {
@@ -8013,7 +8013,7 @@ pub unsafe extern "C" fn msb_sandbox_attach_default(
         let rlimits = opts
             .rlimits
             .into_iter()
-            .map(crate::rlimit::to_core)
+            .map(Rlimit::try_from)
             .collect::<Result<Vec<_>, _>>()?;
         let exit_code = rt().block_on(async {
             tokio::select! {

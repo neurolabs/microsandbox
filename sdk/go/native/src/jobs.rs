@@ -9,6 +9,7 @@ use std::sync::{
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use microsandbox::sandbox::exec::Rlimit;
 use microsandbox::sandbox::jobs::{
     Job, JobAttachment, JobError, JobId, JobListBuilder, JobLogOptions, JobLogStream, JobReplay,
 };
@@ -140,7 +141,7 @@ async fn dispatch(sandbox_handle: u64, value: Value) -> Result<Value, FfiError> 
         let rlimits = launch
             .rlimits
             .into_iter()
-            .map(crate::rlimit::to_core)
+            .map(Rlimit::try_from)
             .collect::<Result<Vec<_>, _>>()?;
         let input = launch
             .input_base64

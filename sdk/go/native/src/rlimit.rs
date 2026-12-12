@@ -1,5 +1,7 @@
 //! Conversion from the Go SDK's lowercase rlimit wire shape into core types.
 
+use microsandbox::sandbox::exec::{Rlimit, RlimitResource};
+
 use super::FfiError;
 
 //--------------------------------------------------------------------------------------------------
@@ -18,18 +20,22 @@ pub(crate) struct GoRlimit {
 }
 
 //--------------------------------------------------------------------------------------------------
-// Functions
+// Trait Implementations
 //--------------------------------------------------------------------------------------------------
 
-/// Convert a Go limit into the core type, keeping the lowercase spelling.
-pub(crate) fn to_core(limit: GoRlimit) -> Result<microsandbox::sandbox::exec::Rlimit, FfiError> {
-    let resource = microsandbox::sandbox::exec::RlimitResource::try_from(limit.resource.as_str())
-        .map_err(FfiError::invalid_argument)?;
-    Ok(microsandbox::sandbox::exec::Rlimit {
-        resource,
-        soft: limit.soft,
-        hard: limit.hard,
-    })
+impl TryFrom<GoRlimit> for Rlimit {
+    type Error = FfiError;
+
+    fn try_from(limit: GoRlimit) -> Result<Self, Self::Error> {
+        let resource = RlimitResource::try_from(limit.resource.as_str())
+            .map_err(FfiError::invalid_argument)?;
+
+        Ok(Self {
+            resource,
+            soft: limit.soft,
+            hard: limit.hard,
+        })
+    }
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -38,7 +44,7 @@ pub(crate) fn to_core(limit: GoRlimit) -> Result<microsandbox::sandbox::exec::Rl
 
 #[cfg(test)]
 mod tests {
-    use microsandbox::sandbox::exec::RlimitResource;
+    use microsandbox::sandbox::exec::{Rlimit, RlimitResource};
 
     use super::*;
 
@@ -46,7 +52,7 @@ mod tests {
     fn lowercase_resource_decodes_to_core_variant() {
         let limit: GoRlimit = serde_json::from_str(r#"{"resource":"nofile","soft":64,"hard":128}"#)
             .expect("decode GoRlimit");
-        let core = to_core(limit).unwrap_or_else(|error| panic!("{}", error.message));
+        let core = Rlimit::try_from(limit).unwrap_or_else(|error| panic!("{}", error.message));
         assert_eq!(core.resource, RlimitResource::Nofile);
         assert_eq!(core.soft, 64);
         assert_eq!(core.hard, 128);
