@@ -42,6 +42,7 @@ type RestoreOptions struct {
 	SnapshotBase                string                `json:"snapshot_base,omitempty"`
 	User                        string                `json:"user,omitempty"`
 	LogLevel                    string                `json:"log_level,omitempty"`
+	RecordEvents                *[]string             `json:"record_events,omitempty"`
 	ExternalMountPolicy         string                `json:"external_mount_policy,omitempty"`
 	DangerouslyInheritResources bool                  `json:"dangerously_inherit_resources,omitempty"`
 	AllowMissingResources       bool                  `json:"allow_missing_resources,omitempty"`

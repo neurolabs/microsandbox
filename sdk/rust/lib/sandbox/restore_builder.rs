@@ -373,9 +373,12 @@ impl RestoreBuilder {
         self
     }
 
-    /// Enable structured network policy event recording for the restored sandbox.
-    pub fn network_policy_events(mut self, enabled: bool) -> Self {
-        self.inner = self.inner.network_policy_events(enabled);
+    /// Set the event categories to record for the restored local sandbox.
+    pub fn record_events(
+        mut self,
+        categories: impl IntoIterator<Item = crate::logs::EventCategory>,
+    ) -> Self {
+        self.inner = self.inner.record_events(categories);
         self
     }
 

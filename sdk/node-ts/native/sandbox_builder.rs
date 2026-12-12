@@ -227,12 +227,17 @@ impl JsSandboxBuilder {
         Ok(self)
     }
 
-    /// Enable recording network policy decisions independently of debug logs.
-    #[napi(js_name = "networkPolicyEvents")]
-    pub fn network_policy_events(&mut self, enabled: bool) -> &Self {
+    /// Set the event categories to record.
+    #[napi(js_name = "recordEvents")]
+    pub fn record_events(&mut self, categories: Vec<String>) -> Result<&Self> {
+        let categories = categories
+            .iter()
+            .map(|category| category.parse())
+            .collect::<microsandbox::MicrosandboxResult<Vec<_>>>()
+            .map_err(to_napi_error)?;
         let prev = self.take_inner();
-        self.inner = Some(prev.network_policy_events(enabled));
-        self
+        self.inner = Some(prev.record_events(categories));
+        Ok(self)
     }
 
     /// Override log verbosity: `"trace" | "debug" | "info" | "warn" | "error"`.

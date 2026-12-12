@@ -105,7 +105,7 @@ pub enum SandboxCommands {
     /// Show captured output from a sandbox.
     Logs(logs::LogsArgs),
 
-    /// Read recorded network policy events.
+    /// Read recorded sandbox events.
     Events(events::EventsArgs),
 
     /// Show detailed sandbox configuration and status.

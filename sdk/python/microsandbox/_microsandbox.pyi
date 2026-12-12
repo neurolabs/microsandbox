@@ -6,7 +6,7 @@ import builtins
 import os
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from datetime import timedelta
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from microsandbox.inspection import SandboxConfigInspection
 from microsandbox.jobs import JobEvent, JobExit, JobInfo, JobLogEntry, JobOutputSource, JobPage
@@ -196,7 +196,7 @@ class Sandbox:
         snapshot_base: str | None = None,
         user: str | None = None,
         log_level: LogLevel | None = None,
-        network_policy_events: bool | None = None,
+        record_events: Sequence[Literal["network"]] | None = None,
         volumes: Mapping[str, MountConfig] | None = None,
         captured_volumes: Sequence[str] | None = None,
         ports: Mapping[int, int] | Sequence[PortBinding] | None = None,
@@ -241,7 +241,7 @@ class Sandbox:
         snapshot_base: str | None = None,
         user: str | None = None,
         log_level: LogLevel | None = None,
-        network_policy_events: bool | None = None,
+        record_events: Sequence[Literal["network"]] | None = None,
         volumes: Mapping[str, MountConfig] | None = None,
         captured_volumes: Sequence[str] | None = None,
         ports: Mapping[int, int] | Sequence[PortBinding] | None = None,
@@ -284,7 +284,7 @@ class Sandbox:
         scripts: Mapping[str, str] | None = None,
         pull_policy: PullPolicy | None = None,
         log_level: LogLevel | None = None,
-        network_policy_events: bool | None = None,
+        record_events: Sequence[Literal["network"]] | None = None,
         registry_auth: RegistryAuth | None = None,
         registry_insecure: bool = False,
         registry_ca_certs: list[bytes | bytearray | str | os.PathLike[str]] | None = None,
@@ -331,7 +331,7 @@ class Sandbox:
         scripts: Mapping[str, str] | None = None,
         pull_policy: PullPolicy | None = None,
         log_level: LogLevel | None = None,
-        network_policy_events: bool | None = None,
+        record_events: Sequence[Literal["network"]] | None = None,
         registry_auth: RegistryAuth | None = None,
         registry_insecure: bool = False,
         registry_ca_certs: list[bytes | bytearray | str | os.PathLike[str]] | None = None,
@@ -400,7 +400,7 @@ class Sandbox:
         scripts: Mapping[str, str] | None = None,
         pull_policy: PullPolicy | None = None,
         log_level: LogLevel | None = None,
-        network_policy_events: bool | None = None,
+        record_events: Sequence[Literal["network"]] | None = None,
         registry_auth: RegistryAuth | None = None,
         registry_insecure: bool = False,
         registry_ca_certs: builtins.list[bytes | bytearray | str | os.PathLike[str]] | None = None,
@@ -603,14 +603,15 @@ class Sandbox:
         until_ms: float | None = None,
         follow: bool = False,
     ) -> LogStream: ...
-    async def network_event_stream(
+    async def event_stream(
         self,
         *,
+        categories: Sequence[Literal["network"]] | None = None,
         since_ms: float | None = None,
         from_cursor: str | None = None,
         until_ms: float | None = None,
         follow: bool = False,
-    ) -> NetworkEventStream: ...
+    ) -> EventStream: ...
     async def restore_warnings(self) -> builtins.list[ExternalMountWarning]: ...
     async def stop(self, timeout: float | timedelta | None = None) -> None: ...
     async def stop_with_timeout(self, timeout: float | timedelta) -> None: ...
@@ -874,27 +875,36 @@ class LogStream:
     def __aiter__(self) -> AsyncIterator[LogEntry]: ...
     async def __anext__(self) -> LogEntry: ...
 
-class NetworkEvent:
+class _NetworkDetailsRequired(TypedDict):
+    destination: str
+    direction: Literal["ingress", "egress", "any"]
+    protocol: str
+
+class NetworkEventDetails(_NetworkDetailsRequired, total=False):
+    reason: str
+    peer: str
+    guest_dst: str
+    secret_env_var: str
+    location: str
+    field: str
+    method: str
+    path: str
+    http2_stream_id: int
+
+class SandboxEvent:
+    version: int
+    category: Literal["network"]
     kind: Literal["dns", "connection", "secret"]
     outcome: Literal["allowed", "denied", "substituted"]
-    destination: str
-    direction: Literal["ingress", "egress"]
-    protocol: str
-    reason: str | None
-    peer: str | None
-    guest_dst: str | None
-    secret_env_var: str | None
-    location: str | None
-    field: str | None
-    method: str | None
-    path: str | None
-    http2_stream_id: int | None
+    sandbox: str
+    run_id: int | None
+    details: NetworkEventDetails
     cursor: str
     timestamp_ms: int
 
-class NetworkEventStream:
-    def __aiter__(self) -> AsyncIterator[NetworkEvent]: ...
-    async def __anext__(self) -> NetworkEvent: ...
+class EventStream:
+    def __aiter__(self) -> AsyncIterator[SandboxEvent]: ...
+    async def __anext__(self) -> SandboxEvent: ...
 
 class Volume:
     @staticmethod
@@ -1720,7 +1730,7 @@ class Sandboxes:
         scripts: Mapping[str, str] | None = None,
         pull_policy: PullPolicy | None = None,
         log_level: LogLevel | None = None,
-        network_policy_events: bool | None = None,
+        record_events: Sequence[Literal["network"]] | None = None,
         registry_auth: RegistryAuth | None = None,
         registry_insecure: bool = False,
         registry_ca_certs: builtins.list[bytes | bytearray | str | os.PathLike[str]] | None = None,
@@ -1769,7 +1779,7 @@ class Sandboxes:
         scripts: Mapping[str, str] | None = None,
         pull_policy: PullPolicy | None = None,
         log_level: LogLevel | None = None,
-        network_policy_events: bool | None = None,
+        record_events: Sequence[Literal["network"]] | None = None,
         registry_auth: RegistryAuth | None = None,
         registry_insecure: bool = False,
         registry_ca_certs: list[bytes | bytearray | str | os.PathLike[str]] | None = None,
@@ -1816,7 +1826,7 @@ class Sandboxes:
         scripts: Mapping[str, str] | None = None,
         pull_policy: PullPolicy | None = None,
         log_level: LogLevel | None = None,
-        network_policy_events: bool | None = None,
+        record_events: Sequence[Literal["network"]] | None = None,
         registry_auth: RegistryAuth | None = None,
         registry_insecure: bool = False,
         registry_ca_certs: list[bytes | bytearray | str | os.PathLike[str]] | None = None,

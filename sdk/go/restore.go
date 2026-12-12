@@ -66,11 +66,13 @@ type RestoreConfig struct {
 	// Forked enables copy-on-write restore memory.
 	//
 	// Deprecated: use CowMemory instead.
-	Forked                      bool
-	SnapshotDiskOnly            bool
-	SnapshotBase                string
-	User                        string
-	LogLevel                    LogLevel
+	Forked           bool
+	SnapshotDiskOnly bool
+	SnapshotBase     string
+	User             string
+	LogLevel         LogLevel
+	// Nil inherits the recording default. An empty list disables recording.
+	RecordEvents                []EventCategory
 	ExternalMountPolicy         ExternalMountRestorePolicy
 	DangerouslyInheritResources bool
 	AllowMissingResources       bool
@@ -266,6 +268,12 @@ func WithRestoreGuestClock(policy GuestClockPolicy) RestoreOption {
 	return func(o *RestoreConfig) { o.GuestClock = policy }
 }
 
+// WithRestoreRecordEvents sets the event categories recorded after restore.
+func WithRestoreRecordEvents(categories ...EventCategory) RestoreOption {
+	requested := append([]EventCategory{}, categories...)
+	return func(config *RestoreConfig) { config.RecordEvents = requested }
+}
+
 func validateRestoreConfig(config RestoreConfig) error {
 	if config.GuestClock != "" && config.GuestClock != GuestClockSync && config.GuestClock != GuestClockOff {
 		return fmt.Errorf("microsandbox: guest clock must be sync or off")
@@ -326,6 +334,11 @@ func buildFFIRestoreOptions[T SnapshotSeed](snapshot T, config RestoreConfig) ff
 		value := uint64(*duration / time.Second)
 		return &value
 	}
+	var recordEvents *[]string
+	if config.RecordEvents != nil {
+		categories := eventCategoryNames(config.RecordEvents)
+		recordEvents = &categories
+	}
 	return ffi.RestoreOptions{
 		Snapshot: reference, SnapshotReferenceKind: referenceKind, PullPolicy: string(config.PullPolicy),
 		CPUs: config.CPUs, MemoryMiB: config.MemoryMiB, NetworkPolicy: policy,
@@ -341,6 +354,7 @@ func buildFFIRestoreOptions[T SnapshotSeed](snapshot T, config RestoreConfig) ff
 		// Keep the native wire spelling stable across SDK/runtime versions.
 		Forked: config.CowMemory || config.Forked, DiskOnly: config.SnapshotDiskOnly,
 		SnapshotBase: config.SnapshotBase, User: config.User, LogLevel: string(config.LogLevel),
+		RecordEvents:                recordEvents,
 		ExternalMountPolicy:         string(config.ExternalMountPolicy),
 		DangerouslyInheritResources: config.DangerouslyInheritResources,
 		AllowMissingResources:       config.AllowMissingResources,

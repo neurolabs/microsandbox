@@ -877,11 +877,11 @@ impl Sandbox {
     ///
     /// Enable recording when creating the sandbox. A stopped sandbox can replay
     /// retained events, and a following stream receives events as they are logged.
-    pub async fn network_event_stream(
+    pub async fn event_stream(
         &self,
-        opts: &crate::logs::NetworkEventStreamOptions,
-    ) -> MicrosandboxResult<crate::logs::NetworkEventStream> {
-        crate::logs::network_event_stream(self.backend.as_ref(), &self.name, opts, None).await
+        opts: &crate::logs::EventStreamOptions,
+    ) -> MicrosandboxResult<crate::logs::EventStream> {
+        crate::logs::event_stream(self.backend.as_ref(), &self.name, opts, None).await
     }
 
     /// Replay a filtered log snapshot, then follow new entries.

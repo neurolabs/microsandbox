@@ -48,7 +48,7 @@ const KNOWN_CREATE_KWARGS: &[&str] = &[
     "scripts",
     "pull_policy",
     "log_level",
-    "network_policy_events",
+    "record_events",
     "registry_auth",
     "registry_insecure",
     "registry_ca_certs",
@@ -351,7 +351,7 @@ pub(crate) fn restore_builder_from_reference(
             "init",
             "hostname",
             "log_level",
-            "network_policy_events",
+            "record_events",
             "user",
             "volumes",
             "captured_volumes",
@@ -512,11 +512,8 @@ pub(crate) fn restore_builder_from_reference(
     if let Some(user) = extract_opt::<String>(kwargs, "user")? {
         builder = builder.user(user);
     }
-    if let Some(value) = kwargs
-        .get_item("network_policy_events")?
-        .filter(|v| !v.is_none())
-    {
-        builder = builder.network_policy_events(value.extract()?);
+    if let Some(categories) = extract_opt::<Vec<String>>(kwargs, "record_events")? {
+        builder = builder.record_events(parse_event_categories(categories)?);
     }
 
     if let Some(value) = kwargs.get_item("log_level")?.filter(|v| !v.is_none()) {
@@ -870,11 +867,8 @@ pub(crate) fn sandbox_builder_with_context(
         builder = builder.pull_policy(parse_pull_policy(&value)?);
     }
 
-    if let Some(value) = kwargs
-        .get_item("network_policy_events")?
-        .filter(|v| !v.is_none())
-    {
-        builder = builder.network_policy_events(value.extract()?);
+    if let Some(categories) = extract_opt::<Vec<String>>(kwargs, "record_events")? {
+        builder = builder.record_events(parse_event_categories(categories)?);
     }
 
     // Log level.
@@ -2737,6 +2731,15 @@ resource_builder!(SandboxBuilder);
 resource_builder!(microsandbox::sandbox::RestoreBuilder);
 resource_builder!(microsandbox::sandbox::ForkBuilder);
 resource_builder!(microsandbox::sandbox::ForkManyBuilder);
+
+pub(crate) fn parse_event_categories(
+    categories: Vec<String>,
+) -> PyResult<Vec<microsandbox::logs::EventCategory>> {
+    categories
+        .iter()
+        .map(|category| category.parse().map_err(crate::error::to_py_err))
+        .collect()
+}
 
 //--------------------------------------------------------------------------------------------------
 // Tests

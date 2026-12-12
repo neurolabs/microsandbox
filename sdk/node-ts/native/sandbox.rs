@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use microsandbox::logs::{NetworkEvent, NetworkEventStream, NetworkEventStreamOptions};
+use microsandbox::logs::{EventStream, EventStreamOptions, SandboxEvent};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use tokio::sync::Mutex;
@@ -89,11 +89,24 @@ pub struct JsLogStream {
     rx: Arc<Mutex<tokio::sync::mpsc::Receiver<napi::Result<LogEntry>>>>,
 }
 
-/// A host-generated network policy event.
-#[napi(object, object_from_js = false, js_name = "NetworkEvent")]
-pub struct JsNetworkEvent {
+/// Recorded sandbox event with category-specific details.
+#[napi(object, object_from_js = false, js_name = "SandboxEvent")]
+pub struct JsSandboxEvent {
+    pub version: u32,
+    pub sandbox: String,
+    pub run_id: Option<i32>,
+    pub category: String,
     pub kind: String,
     pub outcome: String,
+    pub details: JsNetworkEventDetails,
+    pub cursor: String,
+    pub timestamp_ms: f64,
+}
+
+/// Details of a network policy decision.
+#[derive(serde::Deserialize)]
+#[napi(object, object_from_js = false, js_name = "NetworkEventDetails")]
+pub struct JsNetworkEventDetails {
     pub destination: String,
     pub direction: String,
     pub protocol: String,
@@ -106,14 +119,12 @@ pub struct JsNetworkEvent {
     pub method: Option<String>,
     pub path: Option<String>,
     pub http2_stream_id: Option<u32>,
-    pub cursor: String,
-    pub timestamp_ms: f64,
 }
 
-/// Stream of host-generated network policy events.
-#[napi(js_name = "NetworkEventStream")]
-pub struct JsNetworkEventStream {
-    stream: Mutex<NetworkEventStream>,
+/// Stream of recorded sandbox events.
+#[napi(js_name = "EventStream")]
+pub struct JsEventStream {
+    stream: Mutex<EventStream>,
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -1071,18 +1082,23 @@ impl Sandbox {
 
     /// Stream structured policy events recorded by a local sandbox.
     #[napi]
-    pub async fn network_event_stream(
+    pub async fn event_stream(
         &self,
         opts: Option<LogStreamOptions>,
-    ) -> Result<JsNetworkEventStream> {
+        categories: Option<Vec<String>>,
+    ) -> Result<JsEventStream> {
         let sandbox = self.inner.get().await.ok_or_else(consumed_error)?;
         let opts = log_stream_options_from_js(opts).map_err(napi::Error::from_reason)?;
-        let opts = NetworkEventStreamOptions::new(opts.start, opts.until, opts.follow);
-        let stream = sandbox
-            .network_event_stream(&opts)
-            .await
+        let categories = categories
+            .unwrap_or_default()
+            .iter()
+            .map(|category| category.parse())
+            .collect::<microsandbox::MicrosandboxResult<Vec<_>>>()
             .map_err(to_napi_error)?;
-        Ok(JsNetworkEventStream {
+        let opts =
+            EventStreamOptions::new(opts.start, opts.until, opts.follow).categories(categories);
+        let stream = sandbox.event_stream(&opts).await.map_err(to_napi_error)?;
+        Ok(JsEventStream {
             stream: Mutex::new(stream),
         })
     }
@@ -1189,54 +1205,39 @@ impl AsyncGenerator for JsLogStream {
 }
 
 #[napi]
-impl JsNetworkEventStream {
+impl JsEventStream {
     /// Receive the next event, or null at end of stream.
     #[napi]
-    pub async fn recv(&self) -> Result<Option<JsNetworkEvent>> {
-        self.stream
+    pub async fn recv(&self) -> Result<Option<JsSandboxEvent>> {
+        let event = self
+            .stream
             .lock()
             .await
             .next()
             .await
             .transpose()
-            .map_err(to_napi_error)
-            .map(|event| event.map(Into::into))
+            .map_err(to_napi_error)?;
+        event.map(JsSandboxEvent::try_from).transpose()
     }
 }
 
-impl From<NetworkEvent> for JsNetworkEvent {
-    fn from(event: NetworkEvent) -> Self {
-        let direction = event.record.direction_name().to_owned();
-        let secret = event.record.secret;
-        let (secret_env_var, location, field, method, path, http2_stream_id) = match secret {
-            Some(secret) => (
-                Some(secret.secret_env_var),
-                Some(secret.location),
-                secret.field,
-                secret.method,
-                secret.path,
-                secret.http2_stream_id,
-            ),
-            None => (None, None, None, None, None, None),
-        };
-        Self {
-            kind: event.record.kind.as_str().to_owned(),
-            outcome: event.record.outcome.as_str().to_owned(),
-            destination: event.record.destination,
-            direction,
-            protocol: event.record.protocol,
-            reason: event.record.reason,
-            peer: event.record.peer.map(|peer| peer.to_string()),
-            guest_dst: event.record.guest_dst.map(|dst| dst.to_string()),
-            secret_env_var,
-            location,
-            field,
-            method,
-            path,
-            http2_stream_id,
+impl TryFrom<SandboxEvent> for JsSandboxEvent {
+    type Error = napi::Error;
+
+    fn try_from(event: SandboxEvent) -> Result<Self> {
+        let details = serde_json::from_value(event.json_details().map_err(to_napi_error)?)
+            .map_err(|error| napi::Error::from_reason(error.to_string()))?;
+        Ok(Self {
+            version: u32::from(event.version),
+            category: event.category().as_str().to_owned(),
+            kind: event.kind().to_owned(),
+            outcome: event.outcome().to_owned(),
+            sandbox: event.sandbox,
+            run_id: event.run_id,
+            details,
             cursor: event.cursor.to_string(),
             timestamp_ms: event.timestamp_ms as f64,
-        }
+        })
     }
 }
 

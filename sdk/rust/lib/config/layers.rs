@@ -28,6 +28,8 @@ use crate::{MicrosandboxError, MicrosandboxResult, SandboxConfigPatch};
 pub(crate) struct BackendConfig {
     defaults: GlobalConfigPatch,
     managed: GlobalConfigPatch,
+    default_network_event_recording: Option<bool>,
+    managed_network_event_recording: Option<bool>,
     resolved: OnceLock<Arc<GlobalConfig>>,
     defaults_file: Option<PathBuf>,
     managed_file: Option<PathBuf>,
@@ -146,6 +148,8 @@ impl BackendConfig {
         Self {
             defaults,
             managed,
+            default_network_event_recording: None,
+            managed_network_event_recording: None,
             resolved: OnceLock::new(),
             defaults_file: None,
             managed_file: None,
@@ -161,11 +165,18 @@ impl BackendConfig {
 
     /// Tests can supply a managed path instead of reading the machine's policy.
     pub(crate) fn load_from(path: &Path, managed_path: Option<&Path>) -> MicrosandboxResult<Self> {
-        Self::new(
-            GlobalConfigPatch::load_from(path)?,
-            ManagedConfig::load(managed_path)?.overrides,
-        )
-        .with_source_files(path, managed_path)
+        let (defaults, recording) = GlobalConfigPatch::load_with_recording(path)?;
+        let managed = ManagedConfig::load(managed_path)?;
+        Self::new(defaults, managed.overrides)
+            .with_recording(recording, managed.network_event_recording)
+            .with_source_files(path, managed_path)
+    }
+
+    /// Capture file-only recording settings alongside the regular sparse patches.
+    pub(super) fn with_recording(mut self, defaults: Option<bool>, managed: Option<bool>) -> Self {
+        self.default_network_event_recording = defaults;
+        self.managed_network_event_recording = managed;
+        self
     }
 
     /// Retain provenance until local construction; cloud settings need no local path capture.
@@ -399,10 +410,17 @@ impl BackendConfig {
 
     /// Supply sandbox defaults and policy; the caller adds image metadata and request options.
     pub(crate) fn sandbox_layers(&self) -> ConfigLayers<SandboxConfigPatch> {
-        ConfigLayers::new(
-            SandboxConfigPatch::from_defaults(&self.defaults),
-            SandboxConfigPatch::from_managed(&self.managed),
-        )
+        let mut defaults = SandboxConfigPatch::from_defaults(&self.defaults);
+        let mut managed = SandboxConfigPatch::from_managed(&self.managed);
+        defaults.network_policy_events = self.default_network_event_recording;
+        managed.network_policy_events = self.managed_network_event_recording;
+        ConfigLayers::new(defaults, managed)
+    }
+
+    /// The enforced network event setting, if the administrator supplied one.
+    #[cfg(feature = "local")]
+    pub(crate) fn managed_network_event_recording(&self) -> Option<bool> {
+        self.managed_network_event_recording
     }
 
     /// Portable settings and caller overrides cannot weaken the administrator's profile.

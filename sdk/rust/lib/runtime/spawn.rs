@@ -190,6 +190,28 @@ pub enum SpawnMode {
 //--------------------------------------------------------------------------------------------------
 
 impl LocalContext {
+    /// Verify the recording capability before an existing sandbox's state changes.
+    pub(crate) async fn validate_event_recording_before_start(
+        &self,
+        enabled: bool,
+    ) -> MicrosandboxResult<()> {
+        if !enabled {
+            return Ok(());
+        }
+        #[cfg(feature = "embed-binaries")]
+        let runtime = crate::setup::ensure_runtime(
+            self.config(),
+            crate::setup::InstallOptions {
+                source: crate::setup::InstallSource::EmbeddedArchive,
+                ..Default::default()
+            },
+        )
+        .await?;
+        #[cfg(not(feature = "embed-binaries"))]
+        let runtime = crate::setup::resolve_runtime(self.config())?;
+        launch_contract::validate_network_policy_events(&runtime.msb_path, enabled).await
+    }
+
     /// Complete filesystem preparation while its storage owner is still held.
     pub(crate) async fn prepare_sandbox_launch(
         &self,
@@ -277,6 +299,15 @@ impl LocalContext {
         mode: SpawnMode,
         lifecycle_guard: Option<SandboxLifecycleGuard>,
     ) -> MicrosandboxResult<(ProcessHandle, PathBuf)> {
+        let effective = self.launch_network_event_recording(config);
+        let mut overridden;
+        let config = if effective == config.network_policy_events {
+            config
+        } else {
+            overridden = config.clone();
+            overridden.network_policy_events = effective;
+            &overridden
+        };
         let lifecycle_guard = match lifecycle_guard {
             Some(guard) => Some(guard),
             None => Some(
@@ -339,7 +370,11 @@ impl LocalContext {
                 .resolve(&EnvNetworkSecretResolver)
                 .map_err(|error| MicrosandboxError::InvalidConfig(error.to_string()))?
         };
-        launch_contract::validate_network_policy_events(&resolved_runtime.msb_path, config).await?;
+        launch_contract::validate_network_policy_events(
+            &resolved_runtime.msb_path,
+            config.network_policy_events,
+        )
+        .await?;
         launch_contract::validate_exec_limits(&resolved_runtime.msb_path, config).await?;
         launch_contract::validate_guest_clock(&resolved_runtime.msb_path, config).await?;
         launch_contract::validate_fs_state_limit(&resolved_runtime.msb_path, global).await?;

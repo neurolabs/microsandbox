@@ -55,7 +55,7 @@ type SandboxConfig struct {
 	Init               *InitConfig
 	LogLevel           LogLevel
 
-	networkPolicyEvents bool
+	recordEvents []string
 
 	QuietLogs         bool
 	Scripts           map[string]string
@@ -887,9 +887,10 @@ func WithLogLevel(level LogLevel) SandboxOption {
 	return func(o *SandboxConfig) { o.LogLevel = level }
 }
 
-// WithNetworkPolicyEvents enables structured policy event recording.
-func WithNetworkPolicyEvents(enabled bool) SandboxOption {
-	return func(config *SandboxConfig) { config.networkPolicyEvents = enabled }
+// WithRecordEvents sets the categories to record. Pass none to disable recording.
+func WithRecordEvents(categories ...EventCategory) SandboxOption {
+	names := eventCategoryNames(categories)
+	return func(config *SandboxConfig) { config.recordEvents = names }
 }
 
 // WithQuietLogs suppresses sandbox-level log output.

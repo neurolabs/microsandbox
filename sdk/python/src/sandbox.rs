@@ -11,8 +11,9 @@ use crate::error::to_py_err;
 use crate::exec::{PyExecHandle, PyExecOutput};
 use crate::fs::PySandboxFs;
 use crate::helpers::{
-    apply_fork_volumes, extract_str_enum, is_exact_sdk_type, parse_violation_action_obj,
-    prepare_fork_volumes, restore_builder_from_args, sandbox_builder_from_args, str_enum_member,
+    apply_fork_volumes, extract_str_enum, is_exact_sdk_type, parse_event_categories,
+    parse_violation_action_obj, prepare_fork_volumes, restore_builder_from_args,
+    sandbox_builder_from_args, str_enum_member,
 };
 use crate::metrics::PyMetricsStream;
 use crate::metrics::convert_metrics;
@@ -1385,10 +1386,11 @@ impl PySandbox {
     }
 
     /// Stream structured policy events recorded by a local sandbox.
-    #[pyo3(signature = (*, since_ms=None, from_cursor=None, until_ms=None, follow=false))]
-    fn network_event_stream<'py>(
+    #[pyo3(signature = (*, categories=None, since_ms=None, from_cursor=None, until_ms=None, follow=false))]
+    fn event_stream<'py>(
         &self,
         py: Python<'py>,
+        categories: Option<Vec<String>>,
         since_ms: Option<f64>,
         from_cursor: Option<String>,
         until_ms: Option<f64>,
@@ -1403,18 +1405,17 @@ impl PySandbox {
             until_ms,
             follow,
         )?;
-        let opts = microsandbox::logs::NetworkEventStreamOptions::new(
+        let categories = parse_event_categories(categories.unwrap_or_default())?;
+        let opts = microsandbox::logs::EventStreamOptions::new(
             log_opts.start,
             log_opts.until,
             log_opts.follow,
-        );
+        )
+        .categories(categories);
         crate::runtime::future_into_py(py, async move {
             let sandbox = Self::clone_sandbox(&inner).await?;
-            let stream = sandbox
-                .network_event_stream(&opts)
-                .await
-                .map_err(to_py_err)?;
-            Ok(crate::logs::PyNetworkEventStream::new(stream))
+            let stream = sandbox.event_stream(&opts).await.map_err(to_py_err)?;
+            Ok(crate::logs::PyEventStream::new(stream))
         })
     }
 

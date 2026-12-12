@@ -180,21 +180,27 @@ export class LogStream
 }
 
 /** A structured policy event from the sandbox runtime. */
-export type NetworkEvent = import("../native/index.js").NetworkEvent;
+export type SandboxEvent = import("../native/index.js").SandboxEvent;
 
-/** Options for streaming network events from a local sandbox. */
-export type NetworkEventStreamOptions = Omit<LogStreamOptions, "sources">;
+/** Category of sandbox events to record or read. */
+export type EventCategory = "network";
+
+/** Options for streaming events from a local sandbox. */
+export type EventStreamOptions = Omit<LogStreamOptions, "sources"> & {
+  /** Include these categories. An empty list includes all recorded categories. */
+  categories?: readonly EventCategory[];
+};
 
 /** An async iterable of host-generated network policy decisions. */
-export class NetworkEventStream implements AsyncIterable<NetworkEvent> {
+export class EventStream implements AsyncIterable<SandboxEvent> {
   /** @internal */
-  constructor(private readonly inner: import("./internal/napi.js").NapiNetworkEventStream) {}
+  constructor(private readonly inner: import("./internal/napi.js").NapiEventStream) {}
 
-  async recv(): Promise<NetworkEvent | null> {
+  async recv(): Promise<SandboxEvent | null> {
     return withMappedErrors(() => this.inner.recv());
   }
 
-  async *[Symbol.asyncIterator](): AsyncIterator<NetworkEvent> {
+  async *[Symbol.asyncIterator](): AsyncIterator<SandboxEvent> {
     for (;;) {
       const event = await this.recv();
       if (event === null) return;

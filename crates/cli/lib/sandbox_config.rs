@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use microsandbox::SandboxConfigPatch;
+use microsandbox::logs::EventCategory;
 use microsandbox::sandbox::{
     DiskImageFormat, EnvVar, GuestClockPolicy, HandoffInit, HostPermissions, MountBuilder, Patch,
     PullPolicy, Rlimit, RlimitResource, SandboxBuilder, SandboxPolicyPatch, SandboxResourcesPatch,
@@ -48,7 +49,7 @@ pub struct ResolvedSandboxConfig {
     #[cfg(test)]
     input: SandboxConfigInput,
     config_patch: SandboxSpecPatch,
-    network_policy_events: Option<bool>,
+    record_events: Option<Vec<EventCategory>>,
     config_scripts: BTreeMap<String, String>,
     image: Option<ResolvedImage>,
     registry_auth: Option<RegistryAuth>,
@@ -114,7 +115,7 @@ struct SandboxConfigInput {
     user: Option<String>,
     hostname: Option<String>,
     guest_clock: Option<GuestClockPolicy>,
-    network_policy_events: Option<bool>,
+    record_events: Option<Vec<EventCategory>>,
     security: Option<SecurityInput>,
     entrypoint: Option<Vec<String>>,
     cmd: Option<Vec<String>>,
@@ -155,7 +156,7 @@ struct RuntimeConfigInput {
     user: Option<String>,
     hostname: Option<String>,
     guest_clock: Option<GuestClockPolicy>,
-    network_policy_events: Option<bool>,
+    record_events: Option<Vec<EventCategory>>,
     security: Option<SecurityInput>,
     entrypoint: Option<Vec<String>>,
     cmd: Option<Vec<String>>,
@@ -599,8 +600,8 @@ impl ResolvedSandboxConfig {
         let mut builder = builder
             .overlay(SandboxConfigPatch::new().spec(self.config_patch.clone()))
             .config_scripts(self.config_scripts.clone());
-        if let Some(enabled) = self.network_policy_events {
-            builder = builder.network_policy_events(enabled);
+        if let Some(categories) = &self.record_events {
+            builder = builder.record_events(categories.iter().copied());
         }
         if let Some(auth) = self.registry_auth.clone() {
             builder = builder.registry(|registry| registry.auth(auth));
@@ -748,7 +749,7 @@ pub fn resolve(sources: &SandboxConfigSources) -> anyhow::Result<ResolvedSandbox
                     user: scoped.user,
                     hostname: scoped.hostname,
                     guest_clock: scoped.guest_clock,
-                    network_policy_events: scoped.network_policy_events,
+                    record_events: scoped.record_events,
                     security: scoped.security,
                     entrypoint: scoped.entrypoint,
                     cmd: scoped.cmd,
@@ -816,13 +817,16 @@ pub fn resolve(sources: &SandboxConfigSources) -> anyhow::Result<ResolvedSandbox
     if input.network.is_some()
         || input.secrets.is_some()
         || input.secret_violation_action.is_some()
-        || input.network_policy_events == Some(true)
+        || input
+            .record_events
+            .as_ref()
+            .is_some_and(|categories| !categories.is_empty())
     {
         anyhow::bail!("network and secret config require an msb build with networking enabled");
     }
 
     Ok(ResolvedSandboxConfig {
-        network_policy_events: input.network_policy_events,
+        record_events: input.record_events.clone(),
         #[cfg(test)]
         input,
         config_patch,
@@ -2352,7 +2356,7 @@ registry: { username: higher, password_env: PATH }
             user,
             hostname,
             guest_clock,
-            network_policy_events,
+            record_events,
             security,
             entrypoint,
             cmd,
@@ -2374,7 +2378,7 @@ registry: { username: higher, password_env: PATH }
         let registry = registry.unwrap();
         assert_eq!(registry.username.as_deref(), Some("higher"));
         assert_eq!(registry.password_env.as_deref(), Some("PATH"));
-        assert_eq!(network_policy_events, None);
+        assert_eq!(record_events, None);
         assert_eq!(cpus, Some(2));
         assert_eq!(memory.as_deref(), Some("2G"));
         assert_eq!(max_duration.as_deref(), Some("3m"));

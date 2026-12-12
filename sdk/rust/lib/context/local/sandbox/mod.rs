@@ -202,6 +202,9 @@ impl LocalContext {
         creation::require_complete(write_db, model.id, name).await?;
         let mut config =
             SandboxConfig::from_stored(&model.config, model.caller_config_overrides.as_deref())?;
+        config.network_policy_events = self.launch_network_event_recording(&config);
+        self.validate_event_recording_before_start(config.network_policy_events)
+            .await?;
         // Also cover starts after crashes or a stop performed by an older SDK. Lifecycle
         // ownership alone can become available during Linux's deferred disk/KVM teardown.
         // Observe only this sandbox's owned markers; actual shared-disk conflicts still fail

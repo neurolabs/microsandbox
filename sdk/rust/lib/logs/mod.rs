@@ -56,24 +56,25 @@
 //! of the last entry successfully consumed.
 
 mod cursor;
+mod event;
 #[cfg(feature = "local")]
 mod logger;
-mod network_event;
 mod parser;
 mod stream;
 mod types;
 mod watch;
 
 pub use cursor::{LogCursor, LogCursorParseError};
+pub use event::{
+    EventCategory, EventStream, EventStreamOptions, NetworkDetails, NetworkEventDetails,
+    NetworkEventKind, NetworkEventOutcome, NetworkEventRecord, NetworkEventSecret, SandboxEvent,
+    SandboxEventData,
+};
 #[cfg(feature = "local")]
 pub use logger::{RegisteredSandboxLogger, SandboxLogger};
 pub use microsandbox_protocol::core::InitFailureReason;
 #[cfg(feature = "local")]
 pub use microsandbox_runtime::boot_error::{BootError, BootErrorStage};
-pub use network_event::{
-    NetworkEvent, NetworkEventKind, NetworkEventOutcome, NetworkEventRecord, NetworkEventSecret,
-    NetworkEventStream, NetworkEventStreamOptions,
-};
 pub use stream::{LogStreamOptions, LogStreamStart};
 #[cfg(not(feature = "local"))]
 pub use types::{BootError, BootErrorStage};
@@ -368,21 +369,21 @@ pub(crate) async fn log_stream_from_dir_registry(
     Ok(engine.into_stream())
 }
 
-pub(crate) async fn network_event_stream(
+pub(crate) async fn event_stream(
     backend: &dyn crate::context::Context,
     name: &str,
-    opts: &NetworkEventStreamOptions,
+    opts: &EventStreamOptions,
     registry: Option<&LogRegistry>,
-) -> MicrosandboxResult<NetworkEventStream> {
+) -> MicrosandboxResult<EventStream> {
     #[cfg(all(unix, feature = "local"))]
     if let Some(local) = backend.as_local() {
-        return network_event::stream_local(local, name, opts, registry).await;
+        return event::stream_local(local, name, opts, registry).await;
     }
     #[cfg(not(all(unix, feature = "local")))]
     let _ = (backend, name, opts, registry);
 
     Err(crate::MicrosandboxError::local_only(
-        crate::Operation::SandboxNetworkEventStream,
+        crate::Operation::SandboxEventStream,
     ))
 }
 

@@ -867,13 +867,13 @@ The `s` field in JSON output identifies the source:
 
 ## msb sandbox events
 
-Read recorded network policy decisions for one local sandbox or across the
-selected local home. Enable recording with `--network-policy-events` when
-creating a sandbox. See [Network policy events](/sandboxes/logs#network-policy-events).
+Read recorded events for one local sandbox or across the selected local home.
+Use `--record-events network` at creation to record network policy decisions.
+See [Network policy events](/sandboxes/logs#network-policy-events).
 
 ```bash
 msb sandbox events web --follow
-msb sandbox events --all --follow
+msb sandbox events --all --category network --follow
 msb sandbox events --all --since 10m --json
 ```
 
@@ -881,6 +881,9 @@ msb sandbox events --all --since 10m --json
 Ctrl-C. With `--all`, it also discovers new sandboxes with recording enabled.
 Events retain their order within each sandbox. The combined output can
 interleave entries from different sandboxes.
+Use `--category network` to view only network events. Repeat `--category` or
+pass a comma-separated list to include multiple categories. Omit the filter to
+see every recorded category.
 
 Use `--since` with an RFC 3339 timestamp or a relative duration such as `10m`.
 `--json` emits one event per line. Filter on top-level fields such as

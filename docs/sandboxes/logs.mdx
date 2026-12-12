@@ -153,44 +153,56 @@ For exact log APIs, see [TypeScript](/sdk/typescript/sandbox), [Rust](/sdk/rust/
 ## Network policy events
 
 Record DNS and connection decisions, secret substitutions, and logged secret
-violations on a local Linux or macOS sandbox. Set `network_policy_events: true`
-in the sandbox YAML or pass `--network-policy-events` at creation. Recording
-works at the default log level.
+violations on a local Linux or macOS sandbox. Recording works at the default
+log level. Choose the categories to record in sandbox YAML or pass
+`--record-events network` at creation.
+
+```yaml
+record_events: [network]
+```
+
+Omit `record_events` to use the local default. Set `record_events: []` or use
+`--no-record-events` to disable recording for one sandbox. Administrators can
+require recording with [managed configuration](/enterprise/managed-configuration#require-network-policy-event-recording).
 
 ```bash
-msb sandbox events --all --follow
+msb sandbox events --all --category network --follow
 ```
 
 Pass a sandbox name in place of `--all` to watch one sandbox. See
 [`msb sandbox events`](/cli/sandbox-commands#msb-sandbox-events) for time filters and JSON output.
 
+Pass a list of categories to filter an SDK event stream. Omit the list or pass
+an empty list to read every recorded category.
+
 <CodeGroup>
 ```typescript TypeScript
 const sandbox = await Sandbox.builder("audit-demo")
     .image("alpine")
-    .networkPolicyEvents(true)
+    .recordEvents(["network"])
     .create();
 
-const events = await sandbox.networkEventStream({ follow: true });
+const events = await sandbox.eventStream({ categories: ["network"], follow: true });
 for await (const event of events) {
-    console.log(event.kind, event.outcome, event.destination);
+    console.log(event.kind, event.outcome, event.details.destination);
 }
 ```
 
 ```rust Rust
 use futures::TryStreamExt;
-use microsandbox::{Sandbox, logs::NetworkEventStreamOptions};
+use microsandbox::{Sandbox, logs::{EventCategory, EventStreamOptions}};
 
 let sandbox = Sandbox::builder("audit-demo")
     .image("alpine")
-    .network_policy_events(true)
+    .record_events([EventCategory::Network])
     .create()
     .await?;
 
-let options = NetworkEventStreamOptions::new(Default::default(), None, true);
-let mut events = sandbox.network_event_stream(&options).await?;
+let options = EventStreamOptions::new(Default::default(), None, true)
+    .categories([EventCategory::Network]);
+let mut events = sandbox.event_stream(&options).await?;
 while let Some(event) = events.try_next().await? {
-    println!("{:?} {}", event.record.outcome, event.record.destination);
+    println!("{} {}", event.kind(), event.outcome());
 }
 ```
 
@@ -198,23 +210,26 @@ while let Some(event) = events.try_next().await? {
 from microsandbox import Sandbox
 
 sandbox = await Sandbox.create(
-    "audit-demo", image="alpine", network_policy_events=True
+    "audit-demo", image="alpine", record_events=["network"]
 )
-events = await sandbox.network_event_stream(follow=True)
+events = await sandbox.event_stream(categories=["network"], follow=True)
 
 async for event in events:
-    print(event.kind, event.outcome, event.destination)
+    print(event.kind, event.outcome, event.details["destination"])
 ```
 
 ```go Go
 sandbox, err := m.CreateSandbox(ctx, "audit-demo",
-    m.WithImage("alpine"), m.WithNetworkPolicyEvents(true),
+    m.WithImage("alpine"), m.WithRecordEvents(m.EventCategoryNetwork),
 )
 if err != nil {
     return err
 }
 
-events, err := sandbox.NetworkEventStream(ctx, m.NetworkEventStreamOptions{Follow: true})
+events, err := sandbox.EventStream(ctx, m.EventStreamOptions{
+    Categories: []m.EventCategory{m.EventCategoryNetwork},
+    Follow: true,
+})
 if err != nil {
     return err
 }
@@ -225,7 +240,7 @@ for {
     if err != nil || event == nil {
         return err
     }
-    fmt.Println(event.Kind, event.Outcome, event.Destination)
+    fmt.Println(event.Kind, event.Outcome, event.Details.Destination)
 }
 ```
 </CodeGroup>

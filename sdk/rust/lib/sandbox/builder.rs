@@ -730,11 +730,18 @@ impl SandboxBuilder {
         self
     }
 
-    /// Enable structured network policy event recording for a local sandbox.
+    /// Set the event categories to record for a local sandbox.
     ///
     /// Recording is off by default and independent of runtime log verbosity.
-    pub fn network_policy_events(mut self, enabled: bool) -> Self {
-        self.config.network_policy_events = Some(enabled);
+    pub fn record_events(
+        mut self,
+        categories: impl IntoIterator<Item = crate::logs::EventCategory>,
+    ) -> Self {
+        self.config.network_policy_events = Some(
+            categories
+                .into_iter()
+                .any(|category| category == crate::logs::EventCategory::Network),
+        );
         self
     }
 
@@ -1851,7 +1858,11 @@ impl SandboxBuilder {
         normalize_options(&mut options);
 
         let mut sandbox = SandboxConfig::default();
+        let requested_recording = options.network_policy_events;
         sandbox.apply_layers(backend_config, options, image_defaults)?;
+        if self.context.kind() == crate::context::ContextKind::Remote {
+            sandbox.network_policy_events = requested_recording.unwrap_or_default();
+        }
 
         if let Some(captured) = captured_root
             && sandbox.spec.image.oci_root_disk().is_none_or(|effective| {

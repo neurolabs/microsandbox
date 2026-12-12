@@ -728,7 +728,7 @@ pub(crate) async fn validate_runtime_config(
     contract
         .require_network_capabilities(&runtime.msb_path, &network)
         .await?;
-    validate_network_policy_events(&runtime.msb_path, config).await?;
+    validate_network_policy_events(&runtime.msb_path, config.network_policy_events).await?;
     validate_exec_limits(&runtime.msb_path, config).await?;
     validate_guest_clock(&runtime.msb_path, config).await?;
     validate_fs_state_limit(&runtime.msb_path, global).await?;
@@ -939,9 +939,9 @@ pub(crate) async fn validate_exec_limits(
 /// Refuse opt-in recording when the installed runtime cannot publish records.
 pub(crate) async fn validate_network_policy_events(
     path: &Path,
-    config: &SandboxConfig,
+    enabled: bool,
 ) -> MicrosandboxResult<()> {
-    if !config.network_policy_events {
+    if !enabled {
         return Ok(());
     }
 

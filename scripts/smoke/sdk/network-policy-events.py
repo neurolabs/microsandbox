@@ -96,7 +96,7 @@ async def sandbox(name, *, record_events=True, **options):
         image=os.environ.get("MSB_TEST_IMAGE", "mirror.gcr.io/library/alpine:latest"),
         memory=256,
         max_duration=120,
-        network_policy_events=record_events,
+        record_events=None if record_events is None else ["network"] if record_events else [],
         **options,
     )
     try:
@@ -144,7 +144,7 @@ async def serve_guest_response(instance, port):
 
 
 def event_key(event):
-    return event.kind, event.direction, event.protocol, event.destination, event.outcome
+    return event.kind, event.details["direction"], event.details["protocol"], event.details["destination"], event.outcome
 
 
 async def read_until(stream, expected):
@@ -197,7 +197,7 @@ async def check_network_rules(default):
             network=Network(policy=policy),
             ports=[PortBinding.tcp(published_port, guest_port)],
         ) as instance:
-            stream = await instance.network_event_stream(follow=True)
+            stream = await instance.event_stream(categories=["network"], follow=True)
             route = await instance.exec("ip", ["-4", "route", "show", "default"])
             assert route.success and route.stdout_text.split()[:2] == ["default", "via"]
             gateway = str(ipaddress.IPv4Address(route.stdout_text.split()[2]))
@@ -274,7 +274,7 @@ async def check_secret(case, *, permitted=False, passthrough=False, violation=No
         secrets=[secret],
         secret_violation_action=violation,
     ) as instance:
-        stream = await instance.network_event_stream(follow=True)
+        stream = await instance.event_stream(categories=["network"], follow=True)
         with origin() as (port, requests):
             url = f"http://{HOST}:{port}"
             control = await fetch(instance, f"{url}/control")
@@ -296,7 +296,7 @@ async def check_secret(case, *, permitted=False, passthrough=False, violation=No
 
             if violation == ViolationAction.BLOCK_AND_TERMINATE:
                 await asyncio.wait_for(instance.wait_until_stopped(), timeout=12)
-                records = [event async for event in await instance.network_event_stream()]
+                records = [event async for event in await instance.event_stream()]
             else:
                 # A distinct DNS record proves the stream passed the HTTP attempt,
                 # even when the secret policy intentionally emitted nothing.
@@ -306,12 +306,12 @@ async def check_secret(case, *, permitted=False, passthrough=False, violation=No
 
             events = [event for event in records if event.kind == "secret"]
             for event in events:
-                fields = (event.destination, event.secret_env_var, event.field, event.path)
+                fields = (event.details.get(key) for key in ("destination", "secret_env_var", "field", "path"))
                 assert all(DUMMY_TOKEN not in (field or "") for field in fields)
             if permitted:
                 assert len(events) == 1 and events[0].outcome == "substituted"
-                assert events[0].secret_env_var == TOKEN_NAME
-                assert events[0].field == "authorization"
+                assert events[0].details["secret_env_var"] == TOKEN_NAME
+                assert events[0].details["field"] == "authorization"
                 data = await replay_network_events(f"secret-{case}")
                 (substitution,) = [event for event in data if event["kind"] == "secret"]
                 assert substitution["category"] == "network"
@@ -325,7 +325,7 @@ async def check_secret(case, *, permitted=False, passthrough=False, violation=No
                 ViolationAction.BLOCK_AND_TERMINATE,
             }:
                 assert len(events) == 1 and events[0].outcome == "denied"
-                assert events[0].reason == violation.value
+                assert events[0].details["reason"] == violation.value
             else:
                 assert not events, case
     print(f"PASS secret {case}")
@@ -386,12 +386,14 @@ async def check_cli_aggregation():
             raise AssertionError(f"follower did not show {destination}") from error
 
     async with sandbox("audit-first", network=network) as first:
-        follower = await network_events_cli("--all", follow=True)
+        follower = await network_events_cli(
+            "--all", "--category", "network,network", "--category", "network", follow=True
+        )
         try:
             assert not (await lookup(first, before)).success
             first_event = await expect_event(follower, "audit-first", before)
 
-            async with sandbox("audit-late", network=network) as late:
+            async with sandbox("audit-late", record_events=None, network=network) as late:
                 assert not (await lookup(late, later)).success
                 late_event = await expect_event(follower, "audit-late", later)
                 await late.stop()
@@ -467,7 +469,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="msb-net-", dir="/tmp") as home:
         root = Path(home).resolve()
         os.environ["MSB_HOME"] = str(root)
-        os.environ["MSB_CONFIG_PATH"] = str(root / "config.json")
+        config = root / "config.json"
+        config.write_text(json.dumps({"sandbox_defaults": {"record_events": ["network"]}}))
+        os.environ["MSB_CONFIG_PATH"] = str(config)
         os.environ["MSB_BACKEND"] = "local"
         os.environ.pop("MSB_PROFILE", None)
         asyncio.run(main())

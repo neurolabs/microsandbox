@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::io::{self, Write};
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,8 +10,8 @@ use clap::Args;
 use futures::StreamExt;
 use futures::stream::{AbortHandle, Abortable, BoxStream, SelectAll};
 use microsandbox::logs::{
-    LogRegistry, LogStreamStart, NetworkEvent, NetworkEventKind, NetworkEventOutcome,
-    NetworkEventSecret, NetworkEventStreamOptions,
+    EventCategory, EventStreamOptions, LogRegistry, LogStreamStart, NetworkEventDetails,
+    SandboxEvent, SandboxEventData,
 };
 use microsandbox::sandbox::{SandboxId, SandboxRecord};
 use microsandbox::{MicrosandboxError, MicrosandboxResult};
@@ -24,7 +23,6 @@ use super::{common, logs};
 //--------------------------------------------------------------------------------------------------
 
 const DISCOVERY_INTERVAL: Duration = Duration::from_secs(1);
-const CLI_EVENT_VERSION: u8 = 1;
 
 //--------------------------------------------------------------------------------------------------
 // Types
@@ -49,112 +47,21 @@ pub struct EventsArgs {
     #[arg(long)]
     since: Option<String>,
 
+    /// Show events from these categories. Repeat or comma-separate them.
+    #[arg(long = "category", value_name = "CATEGORY", value_delimiter = ',')]
+    categories: Vec<EventCategory>,
+
     /// Emit one JSON object per line.
     #[arg(long)]
     json: bool,
 }
 
-type NamedEvent = (Arc<FollowedSandbox>, MicrosandboxResult<NetworkEvent>);
+type NamedEvent = (Arc<FollowedSandbox>, MicrosandboxResult<SandboxEvent>);
 type EventStreams = SelectAll<BoxStream<'static, NamedEvent>>;
 
 struct FollowedSandbox {
     id: SandboxId,
     name: String,
-}
-
-#[derive(serde::Serialize)]
-struct SandboxEvent<'a> {
-    version: u8,
-    sandbox: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    run_id: Option<i32>,
-    timestamp_ms: i64,
-    cursor: String,
-    #[serde(flatten)]
-    event: EventCategory<'a>,
-}
-
-#[derive(serde::Serialize)]
-#[serde(tag = "category", rename_all = "snake_case")]
-enum EventCategory<'a> {
-    Network {
-        outcome: NetworkEventOutcome,
-        #[serde(flatten)]
-        event: NetworkEventDetails<'a>,
-    },
-}
-
-#[derive(serde::Serialize)]
-#[serde(tag = "kind", content = "details", rename_all = "snake_case")]
-enum NetworkEventDetails<'a> {
-    Dns(NetworkDetails<'a>),
-    Connection {
-        #[serde(flatten)]
-        common: NetworkDetails<'a>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        peer: Option<SocketAddr>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        guest_dst: Option<SocketAddr>,
-    },
-    Secret {
-        #[serde(flatten)]
-        common: NetworkDetails<'a>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        guest_dst: Option<SocketAddr>,
-        #[serde(flatten)]
-        secret: Option<&'a NetworkEventSecret>,
-    },
-}
-
-#[derive(serde::Serialize)]
-struct NetworkDetails<'a> {
-    destination: &'a str,
-    direction: &'static str,
-    protocol: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<&'a str>,
-}
-
-//--------------------------------------------------------------------------------------------------
-// Methods
-//--------------------------------------------------------------------------------------------------
-
-impl<'a> SandboxEvent<'a> {
-    fn from_network(sandbox: &'a str, event: &'a NetworkEvent) -> anyhow::Result<Self> {
-        let record = &event.record;
-        let common = NetworkDetails {
-            destination: &record.destination,
-            direction: record.direction_name(),
-            protocol: &record.protocol,
-            reason: record.reason.as_deref(),
-        };
-        let details = match record.kind {
-            NetworkEventKind::Dns => NetworkEventDetails::Dns(common),
-            NetworkEventKind::Connection => NetworkEventDetails::Connection {
-                common,
-                peer: record.peer,
-                guest_dst: record.guest_dst,
-            },
-            NetworkEventKind::Secret => NetworkEventDetails::Secret {
-                common,
-                guest_dst: record.guest_dst,
-                secret: record.secret.as_ref(),
-            },
-            kind => anyhow::bail!("unsupported network event kind: {}", kind.as_str()),
-        };
-
-        Ok(Self {
-            version: CLI_EVENT_VERSION,
-            sandbox,
-            run_id: record.run_id,
-            timestamp_ms: event.timestamp_ms,
-            cursor: event.cursor.to_string(),
-            event: EventCategory::Network {
-                outcome: record.outcome,
-                event: details,
-            },
-        })
-    }
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -170,7 +77,8 @@ pub async fn run(args: EventsArgs) -> anyhow::Result<()> {
     let start = logs::parse_time_arg(args.since.as_deref())?
         .map(LogStreamStart::Since)
         .unwrap_or_default();
-    let options = NetworkEventStreamOptions::new(start, None, args.follow);
+    let options = EventStreamOptions::new(start, None, args.follow)
+        .categories(args.categories.iter().copied());
     let mut output = io::stdout();
     let result = if args.follow {
         tokio::select! {
@@ -194,7 +102,7 @@ pub async fn run(args: EventsArgs) -> anyhow::Result<()> {
 
 async fn replay_events(
     args: &EventsArgs,
-    options: &NetworkEventStreamOptions,
+    options: &EventStreamOptions,
     output: &mut impl Write,
 ) -> anyhow::Result<()> {
     let sandboxes = match &args.name {
@@ -202,13 +110,13 @@ async fn replay_events(
         None => common::list_sandboxes(&[]).await?,
     };
     for sandbox in sandboxes {
-        let mut stream = match sandbox.network_event_stream(options).await {
+        let mut stream = match sandbox.event_stream(options).await {
             Ok(stream) => stream,
             Err(MicrosandboxError::SandboxNotFound(_)) if args.all => continue,
             Err(error) => return Err(error.into()),
         };
         while let Some(event) = stream.next().await {
-            write_event(output, sandbox.name(), &event?, args.json)?;
+            write_event(output, &event?, args.json)?;
         }
     }
     Ok(())
@@ -216,14 +124,14 @@ async fn replay_events(
 
 async fn follow_events(
     args: &EventsArgs,
-    options: &NetworkEventStreamOptions,
+    options: &EventStreamOptions,
     output: &mut impl Write,
 ) -> anyhow::Result<()> {
     if let Some(name) = &args.name {
         let sandbox = common::sandbox_record(name).await?;
-        let mut stream = sandbox.network_event_stream(options).await?;
+        let mut stream = sandbox.event_stream(options).await?;
         while let Some(event) = stream.next().await {
-            write_event(output, name, &event?, args.json)?;
+            write_event(output, &event?, args.json)?;
         }
         return Ok(());
     }
@@ -251,7 +159,7 @@ async fn follow_events(
                         return Err(error).with_context(|| format!("read network events for {}", sandbox.name));
                     }
                 };
-                write_event(output, &sandbox.name, &event, args.json)?;
+                write_event(output, &event, args.json)?;
             }
         }
     }
@@ -259,7 +167,7 @@ async fn follow_events(
 
 async fn refresh_streams(
     registry: &LogRegistry,
-    options: &NetworkEventStreamOptions,
+    options: &EventStreamOptions,
     attached: &mut HashMap<SandboxId, AbortHandle>,
     streams: &mut EventStreams,
 ) -> anyhow::Result<()> {
@@ -280,17 +188,8 @@ async fn refresh_streams(
         if attached.contains_key(&id) {
             continue;
         }
-        let config = sandbox
-            .config()
-            .with_context(|| format!("inspect recording settings for {}", sandbox.name()))?;
-        if !config.records_network_policy_events() {
-            continue;
-        }
-
-        let events = match sandbox
-            .network_event_stream_with_registry(options, registry)
-            .await
-        {
+        // A sandbox can retain events from a prior run that used managed recording.
+        let events = match sandbox.event_stream_with_registry(options, registry).await {
             Ok(events) => events,
             // A starting sandbox may not have its log directory yet.
             Err(MicrosandboxError::SandboxNotFound(_)) => continue,
@@ -321,36 +220,42 @@ async fn sandbox_was_removed(sandbox: &FollowedSandbox) -> MicrosandboxResult<bo
     }
 }
 
-fn write_event(
-    output: &mut impl Write,
-    sandbox: &str,
-    event: &NetworkEvent,
-    json: bool,
-) -> anyhow::Result<()> {
+fn write_event(output: &mut impl Write, event: &SandboxEvent, json: bool) -> anyhow::Result<()> {
     if json {
-        let output_event = SandboxEvent::from_network(sandbox, event)?;
-        writeln!(output, "{}", serde_json::to_string(&output_event)?)?;
+        writeln!(output, "{}", serde_json::to_string(event)?)?;
     } else {
-        let record = &event.record;
-        let run_id = record
-            .run_id
-            .map_or_else(|| "-".into(), |id| id.to_string());
+        let SandboxEventData::Network { event: details, .. } = &event.event else {
+            anyhow::bail!("unsupported event category");
+        };
+        let (common, secret) = match details {
+            NetworkEventDetails::Dns(common) | NetworkEventDetails::Connection { common, .. } => {
+                (common, None)
+            }
+            NetworkEventDetails::Secret { common, secret, .. } => (common, secret.as_ref()),
+            _ => anyhow::bail!("unsupported network event kind"),
+        };
+        let run_id = event.run_id.map_or_else(|| "-".into(), |id| id.to_string());
+        let direction = match common.direction {
+            microsandbox_types::Direction::Ingress => "ingress",
+            microsandbox_types::Direction::Egress => "egress",
+            microsandbox_types::Direction::Any => "any",
+        };
         write!(
             output,
             "{} {} run={} {} {} {} {} {:?}",
             event.timestamp_ms,
-            sandbox,
+            event.sandbox,
             run_id,
-            record.kind.as_str(),
-            record.direction_name(),
-            record.protocol,
-            record.outcome.as_str(),
-            record.destination,
+            event.kind(),
+            direction,
+            common.protocol,
+            event.outcome(),
+            common.destination,
         )?;
-        if let Some(reason) = &record.reason {
+        if let Some(reason) = &common.reason {
             write!(output, " reason={reason:?}")?;
         }
-        if let Some(secret) = &record.secret {
+        if let Some(secret) = secret {
             write!(
                 output,
                 " secret={:?} location={:?}",

@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::GlobalConfigPatch;
+use crate::logs::EventCategory;
 use crate::{MicrosandboxError, MicrosandboxResult};
 
 //--------------------------------------------------------------------------------------------------
@@ -25,6 +26,26 @@ pub(super) struct ManagedConfig {
     version: u64,
     #[serde(default)]
     pub(super) overrides: GlobalConfigPatch,
+    #[serde(skip)]
+    pub(super) network_event_recording: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FileRecording {
+    sandbox_defaults: SandboxRecording,
+}
+
+#[derive(Default, Deserialize)]
+struct SandboxRecording {
+    #[serde(default, deserialize_with = "deserialize_categories")]
+    record_events: Option<Vec<EventCategory>>,
+}
+
+#[derive(Deserialize)]
+struct ManagedRecording {
+    #[serde(default)]
+    overrides: FileRecording,
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -40,12 +61,20 @@ impl GlobalConfigPatch {
 
     /// Read saved user settings from a specific path, or return an empty patch if it is missing.
     pub(super) fn load_from(path: &Path) -> MicrosandboxResult<Self> {
-        serde_json::from_value(Self::read_json(path)?).map_err(|error| {
+        Self::load_with_recording(path).map(|(config, _)| config)
+    }
+
+    pub(super) fn load_with_recording(path: &Path) -> MicrosandboxResult<(Self, Option<bool>)> {
+        let raw = Self::read_json(path)?;
+        let decode_error = |error: serde_json::Error| {
             MicrosandboxError::InvalidConfig(format!(
                 "failed to parse config `{}`: {error}",
                 path.display()
             ))
-        })
+        };
+        let recording: FileRecording = FileRecording::deserialize(&raw).map_err(decode_error)?;
+        let config = serde_json::from_value(raw).map_err(decode_error)?;
+        Ok((config, recording.network_event_recording()))
     }
 
     /// Save this user-config patch to [`super::config_path`].
@@ -55,16 +84,29 @@ impl GlobalConfigPatch {
     }
 
     /// Save this user-config patch as version 1, without filling in defaults.
-    /// Replaces the saved settings with this patch, discarding unrecognized fields.
+    /// Replaces modeled settings, preserving the saved event recording choice.
     pub(super) fn save_to(&self, path: &Path) -> MicrosandboxResult<()> {
         // Refuse to overwrite an invalid or unsupported saved configuration.
-        Self::load_from(path)?;
+        let (_, recording) = Self::load_with_recording(path)?;
 
         let mut saved = serde_json::to_value(self)?;
         saved
             .as_object_mut()
             .expect("GlobalConfigPatch is an object")
             .insert("version".into(), 1.into());
+        if let Some(recording) = recording {
+            let defaults = saved
+                .as_object_mut()
+                .expect("GlobalConfigPatch is an object")
+                .entry("sandbox_defaults")
+                .or_insert_with(|| Value::Object(Map::new()));
+            let categories = if recording {
+                vec![EventCategory::Network]
+            } else {
+                vec![]
+            };
+            defaults["record_events"] = serde_json::to_value(categories)?;
+        }
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| {
                 MicrosandboxError::Custom(format!(
@@ -143,6 +185,7 @@ impl ManagedConfig {
                 return Ok(Self {
                     version: Self::default_version(),
                     overrides: GlobalConfigPatch::default(),
+                    network_event_recording: None,
                 });
             }
             Err(error) => {
@@ -157,19 +200,20 @@ impl ManagedConfig {
         Self::validate_permissions(path, _owner_uid)?;
         let mut ignored = BTreeSet::new();
         let mut deserializer = serde_json::Deserializer::from_str(&raw);
-        let config: Self = serde_ignored::deserialize(&mut deserializer, |key| {
+        let invalid_config = |error: serde_json::Error| {
+            MicrosandboxError::InvalidConfig(format!(
+                "invalid managed config `{}`: {error}",
+                path.display()
+            ))
+        };
+        let mut config: Self = serde_ignored::deserialize(&mut deserializer, |key| {
             ignored.insert(key.to_string());
         })
         .and_then(|config| {
             deserializer.end()?;
             Ok(config)
         })
-        .map_err(|error| {
-            MicrosandboxError::InvalidConfig(format!(
-                "invalid managed config `{}`: {error}",
-                path.display()
-            ))
-        })?;
+        .map_err(invalid_config)?;
 
         // Serde also accepts structs as arrays; config files must be objects.
         if !raw.trim_start().starts_with('{') || config.version != 1 {
@@ -178,6 +222,9 @@ impl ManagedConfig {
                 path.display()
             )));
         }
+        let recording: ManagedRecording = serde_json::from_str(&raw).map_err(invalid_config)?;
+        config.network_event_recording = recording.overrides.network_event_recording();
+        ignored.remove("overrides.sandbox_defaults.record_events");
         if !ignored.is_empty() {
             tracing::warn!(path = %path.display(), keys = ?ignored,
                 "unrecognized managed config keys were ignored");
@@ -257,6 +304,21 @@ impl ManagedConfig {
     }
 }
 
+impl FileRecording {
+    fn network_event_recording(&self) -> Option<bool> {
+        self.sandbox_defaults
+            .record_events
+            .as_ref()
+            .map(|categories| categories.contains(&EventCategory::Network))
+    }
+}
+
+fn deserialize_categories<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<EventCategory>>, D::Error> {
+    Vec::deserialize(deserializer).map(Some)
+}
+
 //--------------------------------------------------------------------------------------------------
 // Tests
 //--------------------------------------------------------------------------------------------------
@@ -266,6 +328,23 @@ mod tests {
     use crate::config::{GlobalConfig, RegistryAuthEntry, RegistryCredentialStore, RegistryEntry};
 
     use super::*;
+
+    #[test]
+    fn saving_user_preferences_preserves_recording_categories() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.json");
+        for (categories, recording) in [("[]", false), (r#"["network"]"#, true)] {
+            fs::write(
+                &path,
+                format!(r#"{{"sandbox_defaults":{{"record_events":{categories}}}}}"#),
+            )
+            .unwrap();
+            let (patch, _) = GlobalConfigPatch::load_with_recording(&path).unwrap();
+            patch.save_to(&path).unwrap();
+            let (_, saved) = GlobalConfigPatch::load_with_recording(&path).unwrap();
+            assert_eq!(saved, Some(recording));
+        }
+    }
 
     #[cfg(unix)]
     #[test]

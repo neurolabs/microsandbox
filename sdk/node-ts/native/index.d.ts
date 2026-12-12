@@ -453,17 +453,28 @@ export type JsJobLogStream = JobLogStream
  *
  * @see https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Iteration_protocols#the_async_iterator_and_async_iterable_protocols
  */
-/** Stream of host-generated network policy events. */
-export declare class NetworkEventStream {
+/** Stream of recorded sandbox events. */
+export declare class EventStream {
   /** Receive the next event, or null at end of stream. */
-  recv(): Promise<NetworkEvent | null>
+  recv(): Promise<SandboxEvent | null>
 }
-export type JsNetworkEventStream = NetworkEventStream
+export type JsEventStream = EventStream
 
-/** A host-generated network policy event. */
-export interface NetworkEvent {
+/** Recorded sandbox event with category-specific details. */
+export interface SandboxEvent {
+  version: number
+  sandbox: string
+  runId?: number
+  category: string
   kind: string
   outcome: string
+  details: NetworkEventDetails
+  cursor: string
+  timestampMs: number
+}
+
+/** Details of a network policy decision. */
+export interface NetworkEventDetails {
   destination: string
   direction: string
   protocol: string
@@ -476,8 +487,6 @@ export interface NetworkEvent {
   method?: string
   path?: string
   http2StreamId?: number
-  cursor: string
-  timestampMs: number
 }
 
 export declare class LogStream {
@@ -952,8 +961,8 @@ export declare class RestoreBuilder {
   externalMountPolicy(policy: 'strict' | 'relaxed'): this
   /** Override log verbosity: `"trace" | "debug" | "info" | "warn" | "error"`. */
   logLevel(level: string): this
-  /** Enable recording network policy decisions independently of debug logs. */
-  networkPolicyEvents(enabled: boolean): this
+  /** Set the event categories to record. */
+  recordEvents(categories: Array<string>): this
   /** Default running user. */
   user(user: string): this
   /**
@@ -1374,7 +1383,7 @@ export declare class Sandbox {
    */
   logStream(opts?: LogStreamOptions | undefined | null): Promise<LogStream>
   /** Stream structured policy events recorded by a local sandbox. */
-  networkEventStream(opts?: LogStreamOptions | undefined | null): Promise<NetworkEventStream>
+  eventStream(opts?: LogStreamOptions | undefined | null, categories?: Array<string> | undefined | null): Promise<EventStream>
 }
 
 /**
@@ -1430,8 +1439,8 @@ export declare class SandboxBuilder {
   thp(policy: 'always' | 'madvise' | 'never'): this
   /** Override log verbosity: `"trace" | "debug" | "info" | "warn" | "error"`. */
   logLevel(level: string): this
-  /** Enable recording network policy decisions independently of debug logs. */
-  networkPolicyEvents(enabled: boolean): this
+  /** Set the event categories to record. */
+  recordEvents(categories: Array<string>): this
   /** Suppress sandbox logs. */
   quietLogs(): this
   /** Create the sandbox in detached/background mode when enabled. */

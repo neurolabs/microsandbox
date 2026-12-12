@@ -1089,8 +1089,7 @@ struct SandboxCreateOpts {
     init: Option<InitOpts>,
     /// Sandbox log level: trace/debug/info/warn/error.
     log_level: Option<String>,
-    #[serde(default)]
-    network_policy_events: bool,
+    record_events: Option<Vec<microsandbox::logs::EventCategory>>,
     #[serde(default)]
     quiet_logs: bool,
     /// Named scripts that can be invoked via the agent.
@@ -1178,6 +1177,8 @@ struct LogReadOpts {
 
 #[derive(serde::Deserialize, Default)]
 struct LogStreamOpts {
+    #[serde(default)]
+    categories: Vec<microsandbox::logs::EventCategory>,
     #[serde(default)]
     sources: Vec<String>,
     since_ms: Option<i64>,
@@ -2574,8 +2575,8 @@ pub unsafe extern "C" fn msb_sandbox_create(
             if let Some(level) = log_level {
                 builder = builder.log_level(level);
             }
-            if opts.network_policy_events {
-                builder = builder.network_policy_events(true);
+            if let Some(categories) = opts.record_events {
+                builder = builder.record_events(categories);
             }
             if opts.quiet_logs {
                 builder = builder.quiet_logs();
@@ -4099,7 +4100,13 @@ fn parse_log_options(opts_json: *const c_char) -> Result<LogOptions, FfiError> {
 
 fn parse_log_stream_options(
     opts_json: *const c_char,
-) -> Result<microsandbox::logs::LogStreamOptions, FfiError> {
+) -> Result<
+    (
+        microsandbox::logs::LogStreamOptions,
+        Vec<microsandbox::logs::EventCategory>,
+    ),
+    FfiError,
+> {
     use microsandbox::logs::{LogCursor, LogCursorParseError, LogStreamStart};
 
     let raw = if opts_json.is_null() {
@@ -4140,12 +4147,15 @@ fn parse_log_stream_options(
         .iter()
         .map(|s| parse_log_source(s))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(microsandbox::logs::LogStreamOptions {
-        sources,
-        start,
-        until,
-        follow: opts.follow,
-    })
+    Ok((
+        microsandbox::logs::LogStreamOptions {
+            sources,
+            start,
+            until,
+            follow: opts.follow,
+        },
+        opts.categories,
+    ))
 }
 
 fn log_entry_json(entry: microsandbox::logs::LogEntry) -> serde_json::Value {
@@ -5466,7 +5476,7 @@ static NEXT_LOG_STREAM_HANDLE: AtomicU64 = AtomicU64::new(1);
 
 enum LogStreamRecord {
     Log(microsandbox::logs::LogEntry),
-    Network(Box<microsandbox::logs::NetworkEvent>),
+    Event(Box<microsandbox::logs::SandboxEvent>),
 }
 
 type LogStreamItem = Result<LogStreamRecord, microsandbox::MicrosandboxError>;
@@ -5536,7 +5546,7 @@ pub unsafe extern "C" fn msb_sandbox_log_stream(
     buf_len: usize,
 ) -> *mut c_char {
     run_c(cancel_id, buf, buf_len, || {
-        let opts = parse_log_stream_options(opts_json)?;
+        let (opts, _) = parse_log_stream_options(opts_json)?;
         Ok(Box::pin(async move {
             let sb = get(handle)?;
             let stream = sb.log_stream(&opts).await.map_err(FfiError::from)?;
@@ -5558,7 +5568,7 @@ pub unsafe extern "C" fn msb_sandbox_handle_log_stream(
 ) -> *mut c_char {
     run_c(cancel_id, buf, buf_len, || {
         let name = unsafe { cstr(name) }?.to_owned();
-        let opts = parse_log_stream_options(opts_json)?;
+        let (opts, _) = parse_log_stream_options(opts_json)?;
         Ok(Box::pin(async move {
             let handle = sandbox_record(&name).await.map_err(FfiError::from)?;
             let stream = handle.log_stream(&opts).await.map_err(FfiError::from)?;
@@ -5568,9 +5578,9 @@ pub unsafe extern "C" fn msb_sandbox_handle_log_stream(
     })
 }
 
-/// Open a local sandbox's typed network policy event stream.
+/// Open a local sandbox's typed event stream.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn msb_sandbox_network_event_stream(
+pub unsafe extern "C" fn msb_sandbox_event_stream(
     cancel_id: u64,
     handle: Handle,
     opts_json: *const c_char,
@@ -5578,17 +5588,14 @@ pub unsafe extern "C" fn msb_sandbox_network_event_stream(
     buf_len: usize,
 ) -> *mut c_char {
     run_c(cancel_id, buf, buf_len, || {
-        let opts = parse_log_stream_options(opts_json)?;
-        let opts =
-            microsandbox::logs::NetworkEventStreamOptions::new(opts.start, opts.until, opts.follow);
+        let (opts, categories) = parse_log_stream_options(opts_json)?;
+        let opts = microsandbox::logs::EventStreamOptions::new(opts.start, opts.until, opts.follow)
+            .categories(categories);
         Ok(Box::pin(async move {
             let sandbox = get(handle)?;
-            let stream = sandbox
-                .network_event_stream(&opts)
-                .await
-                .map_err(FfiError::from)?;
+            let stream = sandbox.event_stream(&opts).await.map_err(FfiError::from)?;
             let sh = start_log_stream_from_stream(stream, |event| {
-                LogStreamRecord::Network(Box::new(event))
+                LogStreamRecord::Event(Box::new(event))
             })?;
             Ok(format!(r#"{{"stream_handle":{sh}}}"#))
         }))
@@ -5617,8 +5624,8 @@ pub unsafe extern "C" fn msb_log_recv(
                         None => Ok(r#"{"done":true}"#.to_string()),
                         Some(Ok(LogStreamRecord::Log(e))) => serde_json::to_string(&log_entry_json(e))
                             .map_err(|e| FfiError::internal(format!("serialise log entry: {e}"))),
-                        Some(Ok(LogStreamRecord::Network(e))) => serde_json::to_string(&e)
-                            .map_err(|e| FfiError::internal(format!("serialise network event: {e}"))),
+                        Some(Ok(LogStreamRecord::Event(e))) => serde_json::to_string(&e)
+                            .map_err(|e| FfiError::internal(format!("serialise sandbox event: {e}"))),
                         Some(Err(e)) => Err(FfiError::from(e)),
                     }
                 }

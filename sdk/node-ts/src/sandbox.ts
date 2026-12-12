@@ -54,8 +54,8 @@ import { SandboxFsOps } from "./fs.js";
 import {
   LogEntry,
   LogStream,
-  NetworkEventStream,
-  type NetworkEventStreamOptions,
+  EventStream,
+  type EventStreamOptions,
   type LogReadOptions,
   type LogStreamOptions,
   logEntryFromNapi,
@@ -689,13 +689,15 @@ export class Sandbox implements AsyncDisposable {
   }
 
   /** Stream structured policy events recorded by a local sandbox. */
-  async networkEventStream(opts?: NetworkEventStreamOptions): Promise<NetworkEventStream> {
-    const open = this.inner.networkEventStream;
+  async eventStream(opts?: EventStreamOptions): Promise<EventStream> {
+    const open = this.inner.eventStream;
     if (!open) {
-      throw new Error("Network event streams require a newer Microsandbox native SDK.");
+      throw new Error("Sandbox event streams require a newer Microsandbox native SDK.");
     }
-    const raw = await withMappedErrors(() => open.call(this.inner, logStreamOptionsToNapi(opts)));
-    return new NetworkEventStream(raw);
+    const raw = await withMappedErrors(() =>
+      open.call(this.inner, logStreamOptionsToNapi(opts), opts?.categories),
+    );
+    return new EventStream(raw);
   }
 
   // -- metrics ------------------------------------------------------------

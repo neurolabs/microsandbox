@@ -209,7 +209,9 @@ func buildFFICreateOptions(o SandboxConfig) ffi.CreateOptions {
 		Vsock:             buildFFIVsockRoutes(o.Vsock),
 		RegistryInsecure:  o.RegistryInsecure,
 	}
-	ffiOpts.NetworkPolicyEvents = o.networkPolicyEvents
+	if o.recordEvents != nil {
+		ffiOpts.RecordEvents = &o.recordEvents
+	}
 	if o.Entrypoint != nil {
 		entrypoint := append([]string{}, o.Entrypoint...)
 		ffiOpts.Entrypoint = &entrypoint

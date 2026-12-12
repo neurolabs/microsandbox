@@ -903,7 +903,7 @@ fn reject_dropped_cloud_create_fields(config: &SandboxConfig) -> MicrosandboxRes
     };
 
     if config.network_policy_events {
-        return Err(unsupported("network_policy_events (local-only)"));
+        return Err(unsupported("record_events (local-only)"));
     }
     if config.spec.resources.nested_virt == Some(true) {
         return Err(unsupported("nested_virt (local-only)"));

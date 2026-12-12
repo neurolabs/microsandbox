@@ -555,6 +555,13 @@ advertisement before passing the dedicated runtime flag. Older SDKs can
 restart these sandboxes without recording, and a subsequent write of the
 saved configuration by an older SDK can drop the setting.
 
+Public configuration accepts event categories through `record_events`. The
+saved sandbox still uses its existing network recording bit, and launch uses
+the same capability and internal flag. Ordinary defaults apply at creation.
+Managed values also apply at start and restart without rewriting the sandbox's
+saved configuration. A supporting launcher checks the runtime before stopping
+a running sandbox for restart when recording is required.
+
 Network policy records use one dedicated tracing target and versioned JSON
 messages in the existing host runtime log. The generic log line and its
 rotation remain compatible with older readers. The network event stream reads

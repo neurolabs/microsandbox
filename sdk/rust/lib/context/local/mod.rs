@@ -116,6 +116,13 @@ struct MigrationLock {
 //--------------------------------------------------------------------------------------------------
 
 impl LocalContext {
+    pub(crate) fn launch_network_event_recording(&self, config: &crate::SandboxConfig) -> bool {
+        self.inner
+            .config
+            .managed_network_event_recording()
+            .unwrap_or(config.network_policy_events)
+    }
+
     /// Construct a `LocalContext` whose DB pool initialises on first access.
     ///
     /// The config is read from `~/.microsandbox/config.json` (honouring
@@ -1695,6 +1702,10 @@ mod tests {
     #[test_utils::msb_test]
     async fn live_managed_files_control_creation_and_preserve_existing_sandboxes() {
         use futures::FutureExt;
+        #[cfg(all(unix, feature = "net"))]
+        use futures::StreamExt;
+
+        let supports_events = cfg!(all(unix, feature = "net"));
 
         let binary =
             PathBuf::from(std::env::var_os("MSB_PATH").expect("explicit candidate runtime"));
@@ -1717,19 +1728,24 @@ mod tests {
             serde_json::to_vec(&serde_json::json!({
                 "paths": {"msb": binary, "libkrunfw": firmware},
                 "runtime": {"block_writeback": {"mode": "off"}},
-                "sandbox_defaults": {"cpus": 3, "memory_mib": 512, "workdir": "/"}
+                "sandbox_defaults": {"cpus": 3, "memory_mib": 512, "workdir": "/",
+                    "record_events": if supports_events { vec!["network"] } else { vec![] }}
             }))
             .unwrap(),
         )
         .unwrap();
-        let policy = |cpus, memory| {
+        let policy = |cpus, memory, require_recording| {
+            let mut defaults = serde_json::json!({
+                "cpus": cpus, "memory_mib": memory, "workdir": "/tmp"
+            });
+            if supports_events && require_recording {
+                defaults["record_events"] = serde_json::json!(["network"]);
+            }
             std::fs::write(
                 &managed,
                 serde_json::to_vec(&serde_json::json!({
                     "version": 1,
-                    "overrides": {"sandbox_defaults": {
-                        "cpus": cpus, "memory_mib": memory, "workdir": "/tmp"
-                    }}
+                    "overrides": {"sandbox_defaults": defaults}
                 }))
                 .unwrap(),
             )
@@ -1754,9 +1770,31 @@ mod tests {
                 .cpus(8)
                 .memory(768u32)
                 .workdir("/")
+                .record_events([])
                 .max_duration(std::time::Duration::from_secs(120))
         };
-        policy(1, 256);
+        #[cfg(all(unix, feature = "net"))]
+        async fn did_record_dns(sandbox: &crate::Sandbox) -> bool {
+            let name = "host.microsandbox.internal";
+            let lookup = sandbox.exec("nslookup", ["-type=A", name]).await.unwrap();
+            assert!(lookup.status().success, "{lookup:?}");
+            let options = crate::logs::EventStreamOptions::new(Default::default(), None, true);
+            let mut events = sandbox.event_stream(&options).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while let Some(event) = events.next().await {
+                    let event = event.unwrap();
+                    if event.kind() == "dns" && event.json_details().unwrap()["destination"] == name
+                    {
+                        return true;
+                    }
+                }
+                false
+            })
+            .await
+            .unwrap_or(false)
+        }
+
+        policy(1, 256, false);
         let captured = build();
         let result = std::panic::AssertUnwindSafe(async {
             let first = async {
@@ -1790,9 +1828,11 @@ mod tests {
             let output = first.exec("sh", ["-c", "nproc; pwd"]).await.unwrap();
             assert!(output.status().success);
             assert_eq!(output.stdout().unwrap().trim(), "1\n/tmp");
+            #[cfg(all(unix, feature = "net"))]
+            assert!(!did_record_dns(&first).await);
             first.stop().await.unwrap();
 
-            policy(2, 384);
+            policy(2, 384, true);
             let retained = async {
                 let destination: std::sync::Arc<dyn crate::Context> = captured.clone();
                 request(destination.as_ref(), "policy-retained")
@@ -1843,6 +1883,8 @@ mod tests {
                     .memory_mib,
                 384
             );
+            #[cfg(all(unix, feature = "net"))]
+            assert!(did_record_dns(&fresh).await);
             fresh.stop().await.unwrap();
 
             // New policy governs new creates. Restart keeps the existing
@@ -1864,6 +1906,45 @@ mod tests {
                 .unwrap();
             assert!(output.status().success);
             assert_eq!(output.stdout().unwrap().trim(), "1");
+            #[cfg(all(unix, feature = "net"))]
+            {
+                assert!(!handle.config().unwrap().records_network_policy_events());
+                assert!(did_record_dns(&restarted).await);
+
+                if let Some(older) = std::env::var_os("MSB_TEST_OLDER_EVENT_RUNTIME") {
+                    std::fs::write(
+                        &managed,
+                        serde_json::to_vec(&serde_json::json!({
+                            "overrides": {
+                                "paths": {"msb": PathBuf::from(older), "libkrunfw": firmware},
+                                "sandbox_defaults": {"record_events": ["network"]}
+                            }
+                        }))
+                        .unwrap(),
+                    )
+                    .unwrap();
+                    let older = build();
+                    let existing = older
+                        .sandbox_ops()
+                        .get(older.clone(), "policy-first")
+                        .await
+                        .unwrap();
+                    let error = existing
+                        .restart()
+                        .await
+                        .err()
+                        .expect("the older runtime cannot record events");
+                    assert!(
+                        error.to_string().contains("network policy event recording"),
+                        "{error}"
+                    );
+                    let result = restarted
+                        .exec("true", std::iter::empty::<&str>())
+                        .await
+                        .unwrap();
+                    assert!(result.status().success);
+                }
+            }
             restarted.stop().await.unwrap();
         })
         .catch_unwind()
