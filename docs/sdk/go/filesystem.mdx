@@ -782,7 +782,7 @@ On a write error or partial write, `WriteTo` and `CopyTo` return the partial byt
 ## FsWriteStream
 
 
-An open streaming write to a guest file. Must be closed with `Close(ctx)` to finalize the write.
+An open streaming write to a guest file. Must be closed with `Close(ctx)` to finalize the write. A stream opened with a declared length rejects chunks that would exceed the remaining bound before dispatch. A failed write leaves that bound unreliable, so the stream then refuses further writes; close it and reopen before continuing.
 
 
 #### <span className="msb-recv">writeStream.</span><span className="msb-hn">Write()</span>
@@ -883,7 +883,7 @@ fmt.Printf("%d bytes to EOF\n", len(rest))
 
 Read up to `length` bytes starting at `offset`. Every read is positional and does not move a shared file position. A nil `length` reads to EOF; any supplied length, including zero, bounds the read.
 
-The result may be shorter than the request at EOF and is empty at or past the end. A nil length on a very large file loads the whole remainder into memory; use [`ReadStream`](#fs-readstream) for large ranges. After `Close`, returns `ErrInvalidHandle`.
+The result may be shorter than the request at EOF and is empty at or past the end. A nil length on a very large file loads the whole remainder into memory; use [`ReadStreamAt`](#handle-readstreamat) for large ranges so the stream keeps reading this open handle instead of reopening the path. After `Close`, returns `ErrInvalidHandle`.
 
 <p className="msb-label">Parameters</p>
 
@@ -949,6 +949,111 @@ Write `data` at `offset`. Every write is positional and does not move a shared f
 <p className="msb-label">Returns</p>
 
 `error`
+
+#### <span className="msb-recv">handle.</span><span className="msb-hn">ReadStreamAt()</span>
+
+```go
+ReadStreamAt(ctx context.Context, offset uint64, length *uint64)
+```
+
+<Accordion title="Example">
+
+```go
+length := uint64(64 << 20)
+stream, err := handle.ReadStreamAt(ctx, 0, &length)
+if err != nil {
+    return err
+}
+defer stream.Close()
+
+if _, err := stream.CopyTo(ctx, os.Stdout); err != nil {
+    return err
+}
+```
+
+</Accordion>
+
+Open a chunked read starting at `offset`. A nil `length` reads from `offset` to EOF; any supplied length, including zero, bounds the stream. The returned [`*FsReadStream`](#fsreadstream) is the same type as [`ReadStream`](#fs-readstream) and must be closed with its `Close` method.
+
+Use this instead of [`ReadAt`](#handle-readat) for large ranges: data arrives in chunks, and the stream keeps the open handle from being released until the stream closes. Finish the stream before `Close` on the handle: `Close` releases the guest handle and may interrupt the stream. After `Close` on the handle, returns `ErrInvalidHandle`.
+
+<p className="msb-label">Parameters</p>
+
+<div className="msb-params">
+  <div className="msb-param">
+    <div className="msb-param-key"><code>ctx</code><span className="msb-type">context.Context</span></div>
+    <div className="msb-param-desc">Cancels opening the stream.</div>
+  </div>
+  <div className="msb-param">
+    <div className="msb-param-key"><code>offset</code><span className="msb-type">uint64</span></div>
+    <div className="msb-param-desc">Byte offset to start reading from.</div>
+  </div>
+  <div className="msb-param">
+    <div className="msb-param-key"><code>length</code><span className="msb-type">*uint64</span></div>
+    <div className="msb-param-desc">Maximum bytes to read; nil reads to EOF.</div>
+  </div>
+</div>
+
+<p className="msb-label">Returns</p>
+
+<div className="msb-params">
+  <div className="msb-param">
+    <div className="msb-param-key"><a className="msb-type" href="#fsreadstream">*FsReadStream</a></div>
+    <div className="msb-param-desc">Chunked reader; close it when done.</div>
+  </div>
+</div>
+
+#### <span className="msb-recv">handle.</span><span className="msb-hn">WriteStreamAt()</span>
+
+```go
+WriteStreamAt(ctx context.Context, offset uint64, length *uint64)
+```
+
+<Accordion title="Example">
+
+```go
+stream, err := handle.WriteStreamAt(ctx, 1024, nil)
+if err != nil {
+    return err
+}
+if _, err := stream.Write([]byte("replacement")); err != nil {
+    return err
+}
+// Close finalizes the write.
+return stream.Close(ctx)
+```
+
+</Accordion>
+
+Open a chunked write starting at `offset`. A nil `length` is unbounded; any supplied length, including zero, bounds the stream, and chunks that exceed the remaining bound are rejected before they reach the guest. An append-opened handle cannot honor `offset` because the guest always writes at end of file, so this returns `ErrUnsupportedOperation`; reopen without `Append` for positional writes. The returned [`*FsWriteStream`](#fswritestream) is the same type as [`WriteStream`](#fs-writestream) and must be closed with `Close(ctx)` to finalize the write.
+
+Every write is positional; the stream does not move a shared file position. Finish the stream before `Close` on the handle: `Close` releases the guest handle and may interrupt the stream, so an unfinished write stream may not finalize. After `Close` on the handle, returns `ErrInvalidHandle`.
+
+<p className="msb-label">Parameters</p>
+
+<div className="msb-params">
+  <div className="msb-param">
+    <div className="msb-param-key"><code>ctx</code><span className="msb-type">context.Context</span></div>
+    <div className="msb-param-desc">Cancels opening the stream.</div>
+  </div>
+  <div className="msb-param">
+    <div className="msb-param-key"><code>offset</code><span className="msb-type">uint64</span></div>
+    <div className="msb-param-desc">Byte offset to start writing at.</div>
+  </div>
+  <div className="msb-param">
+    <div className="msb-param-key"><code>length</code><span className="msb-type">*uint64</span></div>
+    <div className="msb-param-desc">Maximum bytes to write; nil is unbounded.</div>
+  </div>
+</div>
+
+<p className="msb-label">Returns</p>
+
+<div className="msb-params">
+  <div className="msb-param">
+    <div className="msb-param-key"><a className="msb-type" href="#fswritestream">*FsWriteStream</a></div>
+    <div className="msb-param-desc">Chunked writer; close it to finalize the write.</div>
+  </div>
+</div>
 
 ## Types
 
