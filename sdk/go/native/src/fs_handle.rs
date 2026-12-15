@@ -17,11 +17,12 @@ use std::{
     },
 };
 
+use base64::Engine;
 use microsandbox::sandbox::fs::{FsHandle, FsOpenOptions};
 
 use crate::{
     FfiError, Handle, cancel_unregister, cstr, err_ptr, fs_metadata::fs_metadata_json, get,
-    lookup_cancel_token, rt, run, run_c, run_cancellable, write_output,
+    lookup_cancel_token, rt, run, run_c, run_cancellable, write_agent_bytes, write_output,
 };
 
 //--------------------------------------------------------------------------------------------------
@@ -195,6 +196,14 @@ fn decode_open_options(opts_json: *const c_char) -> Result<GoFsOpenOptions, FfiE
         .map_err(|e| FfiError::invalid_argument(format!("invalid fs open options JSON: {e}")))
 }
 
+/// Map the FFI length pair onto the core's optional read bound.
+///
+/// A missing length reads to EOF; any supplied length, including zero, is a
+/// bounded read.
+fn decode_read_length(has_len: bool, len: u64) -> Option<u64> {
+    has_len.then_some(len)
+}
+
 /// Open a guest file and register an owned handle for it.
 ///
 /// `opts_json` decodes the open options; a null pointer takes the all-unset
@@ -297,6 +306,80 @@ pub unsafe extern "C" fn msb_fs_handle_stat(
     }
 }
 
+/// Read bytes from an owned filesystem handle at an explicit offset.
+///
+/// `has_len == false` reads to EOF; any supplied length (including zero) is a
+/// bounded read. The base64-encoded bytes are transferred through an
+/// exact-size owned allocation so ranges larger than the legacy fixed buffer
+/// work, and the caller must release them with `msb_agent_free_bytes`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn msb_fs_handle_read_owned(
+    cancel_id: u64,
+    fs_handle: Handle,
+    offset: u64,
+    len: u64,
+    has_len: bool,
+    out_ptr: *mut *mut c_uchar,
+    out_len: *mut usize,
+) -> *mut c_char {
+    let result: Result<(), FfiError> = (|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return Err(FfiError::invalid_argument("null output pointer argument"));
+        }
+        // Initialize both slots before any fallible work so errors never expose stale memory.
+        unsafe {
+            *out_ptr = std::ptr::null_mut();
+            *out_len = 0;
+        }
+        let length = decode_read_length(has_len, len);
+        let data = with_fs_handle(cancel_id, fs_handle, |handle| {
+            Box::pin(async move { handle.read(offset, length).await.map_err(FfiError::from) })
+        })?;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&data);
+        write_agent_bytes(
+            format!(r#"{{"data_b64":"{encoded}"}}"#).into_bytes(),
+            out_ptr,
+            out_len,
+        )
+    })();
+    cancel_unregister(cancel_id);
+    match result {
+        Ok(()) => std::ptr::null_mut(),
+        Err(e) => err_ptr(e),
+    }
+}
+
+/// Write bytes to an owned filesystem handle at an explicit offset.
+///
+/// The base64 payload is decoded before the handle is looked up, so malformed
+/// input is an invalid-argument error rather than a registry miss. Success
+/// writes `{"ok":true}` and does not move a shared file position.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn msb_fs_handle_write(
+    cancel_id: u64,
+    fs_handle: Handle,
+    offset: u64,
+    data_b64: *const c_char,
+    buf: *mut c_uchar,
+    buf_len: usize,
+) -> *mut c_char {
+    let result: Result<(), FfiError> = (|| {
+        let encoded = unsafe { cstr(data_b64) }?;
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(encoded.as_bytes())
+            .map_err(|e| FfiError::invalid_argument(format!("base64 decode: {e}")))?;
+        with_fs_handle(cancel_id, fs_handle, |handle| {
+            Box::pin(async move { handle.write(offset, data).await.map_err(FfiError::from) })
+        })?;
+        write_output(buf, buf_len, r#"{"ok":true}"#)
+    })();
+    cancel_unregister(cancel_id);
+    match result {
+        Ok(()) => std::ptr::null_mut(),
+        Err(e) => err_ptr(e),
+    }
+}
+
 //--------------------------------------------------------------------------------------------------
 // Tests
 //--------------------------------------------------------------------------------------------------
@@ -376,6 +459,14 @@ mod tests {
     }
 
     #[test]
+    fn read_length_maps_absent_to_none_and_zero_to_a_bound() {
+        assert_eq!(decode_read_length(false, 0), None);
+        assert_eq!(decode_read_length(false, 42), None);
+        assert_eq!(decode_read_length(true, 0), Some(0));
+        assert_eq!(decode_read_length(true, 7), Some(7));
+    }
+
+    #[test]
     fn stale_and_closed_registry_slots_are_invalid_handles() {
         let absent = expect_error(get_fs_handle(9_999_999));
         assert_eq!(absent.kind, error_kind::INVALID_HANDLE);
@@ -441,5 +532,34 @@ mod tests {
         // The entry is gone even though the close could not take the slot,
         // so the id cannot be reused and no registry entry outlives the call.
         assert!(get_fs_handle(4245).is_err());
+    }
+
+    #[test]
+    fn write_rejects_malformed_base64_before_the_handle_lookup() {
+        let data = std::ffi::CString::new("not base64").unwrap();
+        let failure = unsafe {
+            msb_fs_handle_write(
+                9_999_997,
+                9_999_997,
+                0,
+                data.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        let message = unsafe { std::ffi::CStr::from_ptr(failure) }
+            .to_str()
+            .unwrap()
+            .to_owned();
+        unsafe { crate::msb_free_string(failure) };
+
+        let error: serde_json::Value = serde_json::from_str(&message).unwrap();
+        assert_eq!(error["kind"], error_kind::INVALID_ARGUMENT);
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("base64 decode: ")
+        );
     }
 }
